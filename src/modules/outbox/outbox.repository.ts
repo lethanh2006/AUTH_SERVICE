@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, IsNull } from 'typeorm';
 
 import { OutboxEventEntity } from '../../database/entities/outbox-event.entity';
 
@@ -76,13 +76,11 @@ export class OutboxRepository {
   /** Chỉ ghi nếu worker vẫn giữ lease; worker cũ không đè được worker đã nhận lại. */
   async markPublished(eventId: string, leaseToken: string): Promise<void> {
     await this.dataSource
-      .createQueryBuilder()
-      .update(OutboxEventEntity)
-      .set({ publishedAt: () => 'now()', leaseToken: null, lastError: null })
-      .where('event_id = :eventId', { eventId })
-      .andWhere('lease_token = :leaseToken', { leaseToken })
-      .andWhere('published_at IS NULL')
-      .execute();
+      .getRepository(OutboxEventEntity)
+      .update(
+        { eventId, leaseToken, publishedAt: IsNull() },
+        { publishedAt: () => 'now()', leaseToken: null, lastError: null },
+      );
   }
 
   async scheduleRetry(
