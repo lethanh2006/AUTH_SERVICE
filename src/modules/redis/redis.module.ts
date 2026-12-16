@@ -4,6 +4,6 @@ import { RedisService } from './redis.service';
 
 @Module({
   providers: [RedisService],
-  exports: [RedisService], // Phải export để các module khác import và dùng được RedisService
+  exports: [RedisService],
 })
 export class RedisModule {}
