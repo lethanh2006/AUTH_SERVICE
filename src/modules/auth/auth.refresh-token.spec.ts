@@ -1,10 +1,11 @@
 import { UnauthorizedException } from '@nestjs/common';
 import axios from 'axios';
-import { Types } from 'mongoose';
+
+import { newObjectId } from '../../database/sql';
 import { AuthService } from './auth.service';
 
 describe('AuthService refresh token', () => {
-  const userId = new Types.ObjectId();
+  const userId = newObjectId();
   const credential = {
     _id: userId,
     email: 'user@example.com',
@@ -17,7 +18,7 @@ describe('AuthService refresh token', () => {
     };
     const jwtService = {
       verify: jest.fn().mockReturnValue({
-        sub: userId.toString(),
+        sub: userId,
         jti: 'refresh-id',
         tokenType: 'refresh',
       }),
@@ -73,13 +74,13 @@ describe('AuthService refresh token', () => {
 
     expect(jwtService.verify).toHaveBeenCalledWith('old-refresh-token');
     expect(redisService.rotate).toHaveBeenCalledWith(
-      `refresh_token:${userId.toString()}`,
+      `refresh_token:${userId}`,
       'refresh-id',
       expect.any(String),
       30 * 24 * 60 * 60,
     );
     expect(userRequest).toHaveBeenCalledWith(
-      `http://user.test/api/user/internal/${userId.toString()}`,
+      `http://user.test/api/user/internal/${userId}`,
       expect.objectContaining({ timeout: 1_500 }),
     );
   });
@@ -91,7 +92,7 @@ describe('AuthService refresh token', () => {
     await expect(
       service.refreshToken('old-refresh-token', 'request-id'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
-    expect(credentialModel.findById).toHaveBeenCalledWith(userId.toString());
+    expect(credentialModel.findById).toHaveBeenCalledWith(userId);
     expect(jwtService.sign).toHaveBeenCalledTimes(2);
   });
 

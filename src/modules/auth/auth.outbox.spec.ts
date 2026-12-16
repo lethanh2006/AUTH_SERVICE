@@ -1,6 +1,9 @@
 import axios from 'axios';
 import { OAuth2Client } from 'google-auth-library';
+
 import { AuthService } from './auth.service';
+import type { CredentialRepository } from './credential.repository';
+import { CredentialService } from './credential.service';
 
 describe('Auth ghi outbox chung transaction', () => {
   const userId = '507f1f77bcf86cd799439011';
@@ -14,18 +17,18 @@ describe('Auth ghi outbox chung transaction', () => {
   const payload = Buffer.from(
     JSON.stringify({ _id: userId, role: 'user' }),
   ).toString('base64');
+
   function setup() {
     const session = { transaction: true };
-    const model = {
-      db: {
-        transaction: jest.fn((fn: (s: unknown) => Promise<unknown>) =>
-          fn(session),
-        ),
-      },
-      findOne: jest.fn().mockResolvedValue(null),
-      create: jest.fn().mockResolvedValue([{ ...cred, syncVersion: 1 }]),
-      findByIdAndUpdate: jest.fn().mockResolvedValue(cred),
-      findByIdAndDelete: jest.fn().mockResolvedValue(cred),
+    const credentials = {
+      inTransaction: jest.fn((work: (s: unknown) => Promise<unknown>) =>
+        work(session),
+      ),
+      findByEmail: jest.fn().mockResolvedValue(null),
+      isEmailTakenByOther: jest.fn().mockResolvedValue(false),
+      create: jest.fn().mockResolvedValue({ ...cred, syncVersion: 1 }),
+      update: jest.fn().mockResolvedValue(cred),
+      delete: jest.fn().mockResolvedValue(cred),
     };
     const outbox = { enqueue: jest.fn().mockResolvedValue(undefined) };
     const rabbit = {
@@ -35,38 +38,48 @@ describe('Auth ghi outbox chung transaction', () => {
       set: jest.fn().mockResolvedValue(undefined),
       del: jest.fn().mockResolvedValue(undefined),
     };
+    const config = {
+      get: jest.fn((key: string) => {
+        if (key === 'AUTH_IDENTITY_CACHE_TTL_MS') return undefined;
+        if (key === 'GOOGLE_WEB_CLIENT_ID') return 'google-web-client-id';
+        return 'http://user.test';
+      }),
+    };
+    const credentialService = new CredentialService(
+      credentials as unknown as CredentialRepository,
+      redis as never,
+      outbox as never,
+      config as never,
+    );
     const service = new AuthService(
-      model as never,
+      credentials as unknown as CredentialRepository,
       { sign: jest.fn().mockReturnValue('token') } as never,
       redis as never,
       rabbit as never,
-      {
-        get: jest.fn((key: string) => {
-          if (key === 'AUTH_IDENTITY_CACHE_TTL_MS') return undefined;
-          if (key === 'GOOGLE_WEB_CLIENT_ID') return 'google-web-client-id';
-          return 'http://user.test';
-        }),
-      } as never,
-      outbox as never,
+      config as never,
+      credentialService,
     );
-    return { service, model, outbox, rabbit, redis, session };
+    return {
+      service,
+      credentialService,
+      credentials,
+      outbox,
+      rabbit,
+      redis,
+      session,
+    };
   }
   afterEach(() => jest.restoreAllMocks());
 
   it('đăng ký vẫn thành công khi broker hỏng và không publish trong request', async () => {
-    const { service, model, outbox, rabbit, session } = setup();
+    const { service, credentials, outbox, rabbit, session } = setup();
     await service.register(
       { email: cred.email, password: 'password123', username: 'Tên ban đầu' },
       'req',
     );
-    expect(model.create).toHaveBeenCalledWith(
-      [
-        expect.objectContaining({
-          syncVersion: 1,
-          syncUsername: 'Tên ban đầu',
-        }),
-      ],
-      { session },
+    expect(credentials.create).toHaveBeenCalledWith(
+      expect.objectContaining({ syncVersion: 1, syncUsername: 'Tên ban đầu' }),
+      session,
     );
     expect(outbox.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -85,15 +98,20 @@ describe('Auth ghi outbox chung transaction', () => {
   it.each(['role', 'email', 'self-delete', 'admin-delete'])(
     'lưu sự kiện %s cùng session với credential',
     async (operation) => {
-      const { service, model, outbox, rabbit, session } = setup();
+      const { credentialService, credentials, outbox, rabbit, session } =
+        setup();
       if (operation === 'role')
-        await service.updateUserRole(userId, 'admin', 'req');
+        await credentialService.updateUserRole(userId, 'admin', 'req');
       if (operation === 'email')
-        await service.updateMyEmail(payload, 'new@example.com', 'req');
+        await credentialService.updateMyEmail(
+          payload,
+          'new@example.com',
+          'req',
+        );
       if (operation === 'self-delete')
-        await service.deleteMyAccount(payload, 'req');
+        await credentialService.deleteMyAccount(payload, 'req');
       if (operation === 'admin-delete')
-        await service.deleteUserByAdmin(userId, 'req');
+        await credentialService.deleteUserByAdmin(userId, 'req');
       const deleting = operation.includes('delete');
       expect(outbox.enqueue).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -109,14 +127,12 @@ describe('Auth ghi outbox chung transaction', () => {
         'req',
       );
       if (deleting)
-        expect(model.findByIdAndDelete).toHaveBeenCalledWith(userId, {
-          session,
-        });
+        expect(credentials.delete).toHaveBeenCalledWith(userId, session);
       else
-        expect(model.findByIdAndUpdate).toHaveBeenCalledWith(
+        expect(credentials.update).toHaveBeenCalledWith(
           userId,
-          expect.objectContaining({ $inc: { syncVersion: 1 } }),
-          expect.objectContaining({ session }),
+          expect.any(Object),
+          session,
         );
       expect(rabbit.publish).not.toHaveBeenCalled();
     },
@@ -133,12 +149,23 @@ describe('Auth ghi outbox chung transaction', () => {
     ).rejects.toThrow('DB failed');
   });
 
+  it('từ chối đổi email sang email của người khác mà không ghi gì', async () => {
+    const { credentialService, credentials, outbox } = setup();
+    credentials.isEmailTakenByOther.mockResolvedValue(true);
+
+    await expect(
+      credentialService.updateMyEmail(payload, 'taken@example.com', 'req'),
+    ).rejects.toThrow('đã được đăng ký bởi người dùng khác');
+    expect(credentials.update).not.toHaveBeenCalled();
+    expect(outbox.enqueue).not.toHaveBeenCalled();
+  });
+
   it('xóa tài khoản vẫn lưu DELETE trước khi Redis thất bại', async () => {
-    const { service, outbox, redis } = setup();
+    const { credentialService, outbox, redis } = setup();
     redis.del.mockRejectedValue(new Error('Redis down'));
-    await expect(service.deleteUserByAdmin(userId, 'req')).rejects.toThrow(
-      'Redis down',
-    );
+    await expect(
+      credentialService.deleteUserByAdmin(userId, 'req'),
+    ).rejects.toThrow('Redis down');
     expect(outbox.enqueue).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'DELETE' }),
       expect.anything(),

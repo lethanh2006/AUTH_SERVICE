@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+
 import { RabbitMQService } from './rabbitmq.service';
 
 function setup() {

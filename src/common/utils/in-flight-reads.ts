@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 
-/** Share reads; optional bounded TTL is intended for a single service instance. */
+/** Dùng chung lượt đọc đang chạy; TTL (có giới hạn, tuỳ chọn) chỉ phù hợp khi chạy một instance. */
 export class InFlightReads<T> {
   private readonly pending = new Map<string, Promise<T>>();
   private readonly cached = new Map<string, { value: T; expiresAt: number }>();
@@ -31,7 +31,7 @@ export class InFlightReads<T> {
     const pending = Promise.resolve().then(read);
     this.pending.set(key, pending);
     const release = () => {
-      // An invalidated old read must not remove a newer read for this key.
+      // Lượt đọc cũ đã bị vô hiệu hóa không được xóa lượt đọc mới của cùng key.
       if (this.pending.get(key) === pending) this.pending.delete(key);
     };
     void pending.then((value) => {

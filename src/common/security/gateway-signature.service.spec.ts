@@ -1,5 +1,6 @@
-import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
+import { ConfigService } from '@nestjs/config';
+
 import { GatewaySignatureService } from './gateway-signature.service';
 
 describe('GatewaySignatureService', () => {

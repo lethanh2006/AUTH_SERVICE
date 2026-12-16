@@ -1,30 +1,19 @@
-import dns from 'dns';
-dns.setServers(['8.8.8.8', '8.8.4.4']);
-
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { flushLogger, logException } from '@nrapp/observability';
+
 import { AppModule } from './app.module';
 import { appLogger, nestLogger } from './common/logging/logger';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule, { logger: nestLogger });
   app.enableShutdownHooks();
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
 
-  // Kích hoạt auto-validate dữ liệu đầu vào theo class DTO
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true, // Xóa các trường không được định nghĩa trong DTO gửi lên
-      transform: true, // Tự động convert data type về dạng được định nghĩa ở DTO
-    }),
-  );
-  const port = process.env.PORT || 4000;
+  const port = Number(process.env.PORT) || 4000;
   await app.listen(port);
   appLogger.info(
-    {
-      'event.name': 'service.started',
-      'server.port': Number(port),
-    },
+    { 'event.name': 'service.started', 'server.port': port },
     'Auth service đã khởi động',
   );
 }

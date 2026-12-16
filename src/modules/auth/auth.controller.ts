@@ -1,53 +1,68 @@
 import {
-  Controller,
-  Post,
-  Get,
-  Patch,
-  Delete,
-  Param,
   Body,
+  Controller,
+  Delete,
+  Get,
   Headers,
-  UnauthorizedException,
   HttpCode,
   HttpStatus,
+  Param,
+  Patch,
+  Post,
+  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
-import { AuthService } from './auth.service';
-import { RegisterDto } from './dto/register.dto';
-import { LoginDto } from './dto/login.dto';
-import { VerifyOtpDto } from './dto/verify-otp.dto';
-import { GatewayIdentityGuard } from '../../common/guards/gateway-identity.guard';
-import { GatewayRoles } from '../../common/decorators/gateway-roles.decorator';
-import { UpdateUserRoleDto } from './dto/update-user-role.dto';
-import { RefreshTokenDto } from './dto/refresh-token.dto';
 
+import { Authenticated, Roles } from '../../common/decorators/access.decorator';
+import { Role } from '../../common/enums/role.enum';
+import { RolesGuard } from '../../common/guards/roles.guard';
+import { AuthService } from './auth.service';
+import { CredentialService } from './credential.service';
+import { LoginDto } from './dto/login.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
+import { RegisterDto } from './dto/register.dto';
+import { UpdateUserRoleDto } from './dto/update-user-role.dto';
+import { VerifyOtpDto } from './dto/verify-otp.dto';
+
+/**
+ * Tài khoản và phiên đăng nhập: đăng ký, đăng nhập hai bước (mật khẩu rồi OTP) hoặc Google, làm
+ * mới token, và quản lý tài khoản của chính mình hoặc của người khác (ADMIN). `introspect` chỉ
+ * dành cho Gateway kiểm tra JWT.
+ */
 @Controller('api/auth')
+@UseGuards(RolesGuard)
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly credentialService: CredentialService,
+  ) {}
+
   @Post('register')
-  async register(
+  register(
     @Body() registerDto: RegisterDto,
     @Headers('x-request-id') requestId: string,
   ) {
     return this.authService.register(registerDto, requestId);
   }
+
   @Post('login')
   @HttpCode(HttpStatus.OK)
-  async login(
+  login(
     @Body() loginDto: LoginDto,
     @Headers('x-request-id') requestId: string,
   ) {
     return this.authService.login(loginDto, requestId);
   }
+
   @Post('verify')
   @HttpCode(HttpStatus.OK)
-  async verifyOtp(
+  verifyOtp(
     @Body() verifyOtpDto: VerifyOtpDto,
     @Headers('x-request-id') requestId: string,
   ) {
     return this.authService.verifyOtp(verifyOtpDto, requestId);
   }
-  // API dành riêng cho API Gateway gọi vào để xác thực JWT token của Client
+
   @Post('introspect')
   @HttpCode(HttpStatus.OK)
   async introspect(@Headers('authorization') authHeader: string) {
@@ -68,83 +83,76 @@ export class AuthController {
     return result;
   }
 
-  // API Cập nhật vai trò người dùng (chỉ gọi nội bộ hoặc từ trang Admin quản trị)
   @Patch('users/:id/role')
   @HttpCode(HttpStatus.OK)
-  @UseGuards(GatewayIdentityGuard)
-  @GatewayRoles('admin')
-  async updateUserRole(
+  @Roles(Role.ADMIN)
+  updateUserRole(
     @Param('id') id: string,
     @Body() body: UpdateUserRoleDto,
     @Headers('x-request-id') requestId: string,
   ) {
-    return this.authService.updateUserRole(id, body.role, requestId);
+    return this.credentialService.updateUserRole(id, body.role, requestId);
   }
 
-  // API Làm mới Access Token
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  async refresh(
+  refresh(
     @Body() body: RefreshTokenDto,
     @Headers('x-request-id') requestId: string,
   ) {
     return this.authService.refreshToken(body.refreshToken, requestId);
   }
 
-  // API Đăng nhập bằng Google
   @Post('login-google')
   @HttpCode(HttpStatus.OK)
-  async loginGoogle(
+  loginGoogle(
     @Body() body: { token: string },
     @Headers('x-request-id') requestId: string,
   ) {
     return this.authService.loginWithGoogle(body.token, requestId);
   }
 
-  // API Lấy thông tin credential của bản thân
   @Get('me')
-  @UseGuards(GatewayIdentityGuard)
-  async getMyProfile(@Headers('x-user-payload') userPayload: string) {
-    return this.authService.getMyProfile(userPayload);
+  @Authenticated()
+  getMyProfile(@Headers('x-user-payload') userPayload: string) {
+    return this.credentialService.getMyProfile(userPayload);
   }
 
-  // API Cập nhật email của bản thân
   @Patch('me/email')
-  @UseGuards(GatewayIdentityGuard)
-  async updateMyEmail(
+  @Authenticated()
+  updateMyEmail(
     @Headers('x-user-payload') userPayload: string,
     @Body() body: { email: string },
     @Headers('x-request-id') requestId: string,
   ) {
-    return this.authService.updateMyEmail(userPayload, body.email, requestId);
+    return this.credentialService.updateMyEmail(
+      userPayload,
+      body.email,
+      requestId,
+    );
   }
 
-  // API Xóa tài khoản của bản thân
   @Delete('me')
-  @UseGuards(GatewayIdentityGuard)
-  async deleteMyAccount(
+  @Authenticated()
+  deleteMyAccount(
     @Headers('x-user-payload') userPayload: string,
     @Headers('x-request-id') requestId: string,
   ) {
-    return this.authService.deleteMyAccount(userPayload, requestId);
+    return this.credentialService.deleteMyAccount(userPayload, requestId);
   }
 
-  // API Admin lấy credential của user bất kỳ
   @Get('users/:userId')
-  @UseGuards(GatewayIdentityGuard)
-  @GatewayRoles('admin')
-  async getUserProfileByAdmin(@Param('userId') userId: string) {
-    return this.authService.getUserProfileByAdmin(userId);
+  @Roles(Role.ADMIN)
+  getUserProfileByAdmin(@Param('userId') userId: string) {
+    return this.credentialService.getUserProfileByAdmin(userId);
   }
 
-  // API Admin xóa tài khoản của user bất kỳ
   @Delete('users/:userId')
-  @UseGuards(GatewayIdentityGuard)
-  @GatewayRoles('admin')
-  async deleteUserByAdmin(
+  @Roles(Role.ADMIN)
+  deleteUserByAdmin(
     @Param('userId') userId: string,
     @Headers('x-request-id') requestId: string,
   ) {
-    return this.authService.deleteUserByAdmin(userId, requestId);
+    return this.credentialService.deleteUserByAdmin(userId, requestId);
   }
 }

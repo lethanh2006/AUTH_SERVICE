@@ -1,14 +1,14 @@
 import type { Request } from 'express';
 
-/** Request ID để liên kết log trong suốt một HTTP request. */
+import type { AuthenticatedUser } from './authenticated-user.interface';
+
+/** Request ID để nối log của mọi dòng thuộc cùng một HTTP request. */
 export interface RequestContext {
   requestId: string;
 }
 
 export interface RequestWithContext extends Request {
   requestContext?: RequestContext;
-  user?: {
-    _id?: unknown;
-    id?: unknown;
-  };
+  user?: AuthenticatedUser;
+  route: { path?: string };
 }

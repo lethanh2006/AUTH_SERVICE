@@ -12,7 +12,7 @@ Nhờ vậy một thay đổi nền tảng không âm thầm ảnh hưởng mọ
 
 Mỗi push, Pull Request hoặc lần chạy thủ công sẽ cài dependency bằng `npm ci`,
 chặn lỗ hổng production mức critical, lint, kiểm tra format, chạy test và build.
-CI không cần `.env` thật hoặc các dependency runtime như MongoDB/RabbitMQ.
+CI không cần `.env` thật hoặc các dependency runtime như PostgreSQL/RabbitMQ.
 
 Chạy tương tự ở local:
 

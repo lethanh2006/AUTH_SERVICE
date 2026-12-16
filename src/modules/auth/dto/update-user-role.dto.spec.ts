@@ -1,10 +1,11 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { AppRole } from '../../../common/enums/app-role.enum';
+
+import { Role } from '../../../common/enums/role.enum';
 import { UpdateUserRoleDto } from './update-user-role.dto';
 
 describe('UpdateUserRoleDto', () => {
-  it.each(Object.values(AppRole))('chấp nhận vai trò %s', async (role) => {
+  it.each(Object.values(Role))('chấp nhận vai trò %s', async (role) => {
     const dto = plainToInstance(UpdateUserRoleDto, { role });
 
     await expect(validate(dto)).resolves.toHaveLength(0);
@@ -14,7 +15,7 @@ describe('UpdateUserRoleDto', () => {
     const dto = plainToInstance(UpdateUserRoleDto, { role: '  ADMIN ' });
 
     await expect(validate(dto)).resolves.toHaveLength(0);
-    expect(dto.role).toBe(AppRole.ADMIN);
+    expect(dto.role).toBe(Role.ADMIN);
   });
 
   it('từ chối vai trò ngoài hợp đồng', async () => {

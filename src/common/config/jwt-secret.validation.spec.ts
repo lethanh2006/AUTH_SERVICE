@@ -1,4 +1,5 @@
 import { JwtService } from '@nestjs/jwt';
+
 import { createJwtKey, requireJwtSecret } from './jwt-secret';
 
 describe('requireJwtSecret', () => {
