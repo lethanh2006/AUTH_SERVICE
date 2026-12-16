@@ -35,8 +35,8 @@ export class OutboxRepository {
   /**
    * Nhận sự kiện cũ nhất đến hạn gửi và thuê nó `leaseMs`; worker khác không thấy nó
    * cho đến khi hết hạn thuê (`SKIP LOCKED` cho các worker nhận cùng lúc). Mỗi lần nhận
-   * tăng `attempts`. SQL thuần vì QueryBuilder không ghép được UPDATE với subquery
-   * `FOR UPDATE SKIP LOCKED` thành một câu lệnh.
+   * tăng `attempts`. SQL thuần: QueryBuilder dựng được câu này, nhưng subquery có khóa và các
+   * điều kiện vẫn phải viết thành chuỗi SQL ghép vào, nên viết thẳng để đọc trọn một câu lệnh.
    */
   async claimNext(
     leaseToken: string,
