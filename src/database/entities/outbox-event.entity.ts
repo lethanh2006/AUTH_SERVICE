@@ -27,8 +27,9 @@ export class OutboxEventEntity {
   @Column({ name: 'aggregate_id', type: 'text' })
   aggregateId: string;
 
+  /** Chuyển nguyên văn sang RabbitMQ, code không đọc khóa bên trong. */
   @Column({ type: 'jsonb' })
-  payload: Record<string, unknown>;
+  payload: object;
 
   @Column({ name: 'request_id', type: 'text', nullable: true })
   requestId: string | null;

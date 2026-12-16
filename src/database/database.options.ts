@@ -34,21 +34,30 @@ export function authDatabaseOptions(): TypeOrmModuleOptions &
     database: requiredEnvironment('AUTH_DB_NAME'),
     entities: [CredentialEntity, OutboxEventEntity],
     migrations: [InitialAuthSchema1797000000000],
+    // Schema luôn khớp code lúc khởi động; tắt khi chạy nhiều bản cùng lúc và migrate bằng tay.
     migrationsRun:
       process.env.AUTH_DB_RUN_MIGRATIONS?.toLowerCase() !== 'false',
     migrationsTableName: 'auth_migrations',
+    // Lỗi giữa chừng thì hủy mọi migration của lần chạy, không để schema dở dang.
     migrationsTransactionMode: 'all',
+    // Không cho TypeORM tự sửa schema theo entity (có thể xóa cột cùng dữ liệu).
     synchronize: false,
+    // Chờ PostgreSQL khởi động tới khoảng 30 giây thay vì thoát ngay.
     retryAttempts: 10,
     retryDelay: 3000,
+    // Mỗi request chỉ chạy vài câu ngắn; 10 kết nối đủ tải và chừa chỗ trong max_connections
+    // của PostgreSQL (20–30 ở cụm Kubernetes) cho bản thứ hai, migration và psql.
     poolSize: 10,
+    // Driver pg mặc định chờ kết nối vô hạn; database không tới được thì báo lỗi sau 5 giây.
     connectTimeoutMS: 5_000,
     extra: {
+      // Giữ kết nối qua các đợt request liên tiếp, trả lại cho PostgreSQL khi rảnh.
       idleTimeoutMillis: 30_000,
       // Câu lệnh hoặc transaction treo không được giữ kết nối của pool vô thời hạn.
       statement_timeout: 15_000,
       idle_in_transaction_session_timeout: 15_000,
     },
+    // Bật SSL thì luôn kiểm tra chứng chỉ server, không chấp nhận chứng chỉ giả.
     ssl: sslEnabled ? { rejectUnauthorized: true } : false,
   };
 }

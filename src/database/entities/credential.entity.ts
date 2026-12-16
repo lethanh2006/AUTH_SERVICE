@@ -1,4 +1,5 @@
 import {
+  Check,
   Column,
   CreateDateColumn,
   Entity,
@@ -7,6 +8,7 @@ import {
 } from 'typeorm';
 
 @Entity({ name: 'credentials' })
+@Check('credentials_role_check', "role IN ('admin', 'user')")
 export class CredentialEntity {
   /** ObjectId 24 ký tự hex: id tài khoản được dùng làm userId ở mọi service khác. */
   @PrimaryColumn('text')
