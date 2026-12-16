@@ -13,7 +13,12 @@
     "start:dev": "nest start --watch",
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main",
-    "migrate:from-mongo": "npm run build && node scripts/migrate-mongo-to-postgres.cjs",
+    "migration:run": "npm run build && npm run migration:run:compiled",
+    "migration:show": "npm run build && npm run migration:show:compiled",
+    "migration:revert": "npm run build && npm run migration:revert:compiled",
+    "migration:run:compiled": "typeorm migration:run -d dist/database/data-source.js",
+    "migration:show:compiled": "typeorm migration:show -d dist/database/data-source.js",
+    "migration:revert:compiled": "typeorm migration:revert -d dist/database/data-source.js",
     "lint": "eslint \"src/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" --fix",
     "test": "jest",
@@ -27,6 +32,7 @@
     "@nestjs/core": "^11.0.1",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.0.1",
+    "@nestjs/typeorm": "^11.0.3",
     "@nrapp/observability": "file:../logger/packages/observability",
     "amqplib": "^2.0.1",
     "axios": "^1.18.1",
@@ -37,7 +43,8 @@
     "pg": "^8.23.1",
     "redis": "^6.1.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.1"
+    "rxjs": "^7.8.1",
+    "typeorm": "^0.3.31"
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",
@@ -52,7 +59,6 @@
     "eslint-plugin-prettier": "^5.2.2",
     "globals": "^17.0.0",
     "jest": "^30.0.0",
-    "mongodb": "^7.7.0",
     "prettier": "^3.4.2",
     "ts-jest": "^29.2.5",
     "ts-node": "^10.9.2",
@@ -76,5 +82,10 @@
     ],
     "coverageDirectory": "../coverage",
     "testEnvironment": "node"
+  },
+  "overrides": {
+    "typeorm": {
+      "redis": "^6.1.0"
+    }
   }
 }

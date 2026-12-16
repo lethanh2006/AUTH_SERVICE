@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { DataSource, EntityManager } from 'typeorm';
 
-import { Database, type Queryable } from '../../database/database.service';
+import { OutboxEventEntity } from '../../database/entities/outbox-event.entity';
 
 /** Sự kiện đang chờ gửi, đủ để publisher gửi và hẹn lại. */
 export interface OutboxEvent {
@@ -14,42 +15,44 @@ export interface OutboxEvent {
 /** Toàn bộ truy vấn bảng `auth_outbox_events`. */
 @Injectable()
 export class OutboxRepository {
-  constructor(private readonly database: Database) {}
+  constructor(private readonly dataSource: DataSource) {}
 
   /** Ghi sự kiện cùng transaction với thay đổi gốc để cả hai cùng commit hoặc cùng hủy. */
   async enqueue(
     payload: Record<string, unknown>,
-    tx: Queryable,
+    manager: EntityManager,
     requestId: string,
   ): Promise<void> {
     const eventId = randomUUID();
-    await tx.query(
-      `INSERT INTO auth_outbox_events (event_id, aggregate_id, payload, request_id)
-       VALUES ($1, $2, $3::jsonb, $4)`,
-      [
-        eventId,
-        String(payload.userId),
-        JSON.stringify({ ...payload, eventId }),
-        requestId,
-      ],
-    );
+    await manager.getRepository(OutboxEventEntity).insert({
+      eventId,
+      aggregateId: String(payload.userId),
+      payload: { ...payload, eventId },
+      requestId,
+    });
   }
 
   /**
    * Nhận sự kiện cũ nhất đến hạn gửi và thuê nó `leaseMs`; worker khác không thấy nó
    * cho đến khi hết hạn thuê (`SKIP LOCKED` cho các worker nhận cùng lúc). Mỗi lần nhận
-   * tăng `attempts`.
+   * tăng `attempts`. SQL thuần vì QueryBuilder không ghép được UPDATE với subquery
+   * `FOR UPDATE SKIP LOCKED` thành một câu lệnh.
    */
   async claimNext(
     leaseToken: string,
     leaseMs: number,
   ): Promise<OutboxEvent | null> {
-    const { rows } = await this.database.query<{
-      eventId: string;
-      payload: Record<string, unknown>;
-      requestId: string | null;
-      attempts: number;
-    }>(
+    const [rows] = await this.dataSource.query<
+      [
+        Array<{
+          eventId: string;
+          payload: Record<string, unknown>;
+          requestId: string | null;
+          attempts: number;
+        }>,
+        number,
+      ]
+    >(
       `UPDATE auth_outbox_events
           SET lease_token = $1, next_attempt_at = now() + $2 * interval '1 millisecond',
               attempts = attempts + 1, updated_at = now()
@@ -72,12 +75,14 @@ export class OutboxRepository {
 
   /** Chỉ ghi nếu worker vẫn giữ lease; worker cũ không đè được worker đã nhận lại. */
   async markPublished(eventId: string, leaseToken: string): Promise<void> {
-    await this.database.query(
-      `UPDATE auth_outbox_events
-          SET published_at = now(), lease_token = NULL, last_error = NULL, updated_at = now()
-        WHERE event_id = $1 AND lease_token = $2 AND published_at IS NULL`,
-      [eventId, leaseToken],
-    );
+    await this.dataSource
+      .createQueryBuilder()
+      .update(OutboxEventEntity)
+      .set({ publishedAt: () => 'now()', leaseToken: null, lastError: null })
+      .where('event_id = :eventId', { eventId })
+      .andWhere('lease_token = :leaseToken', { leaseToken })
+      .andWhere('published_at IS NULL')
+      .execute();
   }
 
   async scheduleRetry(
@@ -86,22 +91,33 @@ export class OutboxRepository {
     delayMs: number,
     lastError: string,
   ): Promise<void> {
-    await this.database.query(
-      `UPDATE auth_outbox_events
-          SET lease_token = NULL, next_attempt_at = now() + $3 * interval '1 millisecond',
-              last_error = $4, updated_at = now()
-        WHERE event_id = $1 AND lease_token = $2 AND published_at IS NULL`,
-      [eventId, leaseToken, delayMs, lastError],
-    );
+    await this.dataSource
+      .createQueryBuilder()
+      .update(OutboxEventEntity)
+      .set({
+        leaseToken: null,
+        nextAttemptAt: () => "now() + :delayMs * interval '1 millisecond'",
+        lastError,
+      })
+      .where('event_id = :eventId', { eventId })
+      .andWhere('lease_token = :leaseToken', { leaseToken })
+      .andWhere('published_at IS NULL')
+      .setParameter('delayMs', delayMs)
+      .execute();
   }
 
   /** PostgreSQL không có TTL index: dọn các sự kiện đã gửi quá `retentionMs`. */
   async purgePublished(retentionMs: number): Promise<number> {
-    const { rowCount } = await this.database.query(
-      `DELETE FROM auth_outbox_events
-        WHERE published_at IS NOT NULL AND published_at < now() - $1 * interval '1 millisecond'`,
-      [retentionMs],
-    );
-    return rowCount ?? 0;
+    const result = await this.dataSource
+      .createQueryBuilder()
+      .delete()
+      .from(OutboxEventEntity)
+      .where('published_at IS NOT NULL')
+      .andWhere(
+        "published_at < now() - :retentionMs * interval '1 millisecond'",
+        { retentionMs },
+      )
+      .execute();
+    return result.affected ?? 0;
   }
 }

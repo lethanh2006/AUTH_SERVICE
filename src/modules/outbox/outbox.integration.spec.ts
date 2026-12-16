@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
-import { ConfigService } from '@nestjs/config';
 import { Client } from 'pg';
+import { DataSource } from 'typeorm';
+import type { PostgresConnectionOptions } from 'typeorm/driver/postgres/PostgresConnectionOptions';
 
-import { Database } from '../../database/database.service';
-import { newObjectId } from '../../database/sql';
+import { authDatabaseOptions } from '../../database/database.options';
+import { newObjectId } from '../../database/mongo-shape';
 import { AuthService } from '../auth/auth.service';
 import { CredentialRepository } from '../auth/credential.repository';
 import { CredentialService } from '../auth/credential.service';
@@ -16,7 +17,7 @@ const integration = adminUrl ? describe : describe.skip;
 
 integration('Auth với PostgreSQL thật', () => {
   const databaseName = `auth_test_${randomBytes(6).toString('hex')}`;
-  let database: Database;
+  let dataSource: DataSource;
   let credentials: CredentialRepository;
   let outbox: OutboxRepository;
   let auth: AuthService;
@@ -30,15 +31,16 @@ integration('Auth với PostgreSQL thật', () => {
   }
 
   async function events(userId: string) {
-    const { rows } = await database.query<{
-      payload: { version: number; action: string; role?: string };
-      publishedAt: Date | null;
-    }>(
+    return dataSource.query<
+      Array<{
+        payload: { version: number; action: string; role?: string };
+        publishedAt: Date | null;
+      }>
+    >(
       `SELECT payload, published_at AS "publishedAt" FROM auth_outbox_events
         WHERE aggregate_id = $1 ORDER BY id`,
       [userId],
     );
-    return rows;
   }
 
   beforeAll(async () => {
@@ -46,18 +48,25 @@ integration('Auth với PostgreSQL thật', () => {
     await control.query(`CREATE DATABASE ${databaseName}`);
     await control.end();
     const url = new URL(adminUrl!);
-    const values: Record<string, string> = {
-      AUTH_DB_HOST: url.hostname,
-      AUTH_DB_PORT: url.port || '5432',
+    const savedEnvironment = { ...process.env };
+    Object.assign(process.env, {
       AUTH_DB_USER: decodeURIComponent(url.username),
       AUTH_DB_PASSWORD: decodeURIComponent(url.password) || 'unused',
       AUTH_DB_NAME: databaseName,
-    };
-    const config = { get: (key: string) => values[key] } as ConfigService;
-    database = new Database(config);
-    await database.onModuleInit();
-    credentials = new CredentialRepository(database);
-    outbox = new OutboxRepository(database);
+    });
+    const options = authDatabaseOptions() as PostgresConnectionOptions;
+    process.env = savedEnvironment;
+
+    dataSource = new DataSource({
+      ...options,
+      host: url.hostname,
+      port: Number(url.port || 5432),
+      migrationsRun: false,
+    });
+    await dataSource.initialize();
+    await dataSource.runMigrations();
+    credentials = new CredentialRepository(dataSource);
+    outbox = new OutboxRepository(dataSource);
     credentialService = new CredentialService(
       credentials,
       redis as never,
@@ -77,7 +86,7 @@ integration('Auth với PostgreSQL thật', () => {
   afterEach(() => jest.restoreAllMocks());
 
   afterAll(async () => {
-    await database.onModuleDestroy();
+    await dataSource?.destroy();
     const control = await adminClient();
     await control.query(`DROP DATABASE IF EXISTS ${databaseName}`);
     await control.end();
@@ -87,9 +96,11 @@ integration('Auth với PostgreSQL thật', () => {
     auth.register({ email, username: 'Name', password: 'password123' }, 'req');
 
   it('chạy migration lại không lỗi và không áp dụng lần hai', async () => {
-    await expect(database.onModuleInit()).resolves.toBeUndefined();
-    const { rows } = await database.query('SELECT id FROM schema_migrations');
-    expect(rows).toEqual([{ id: '001_initial' }]);
+    await expect(dataSource.runMigrations()).resolves.toEqual([]);
+    const rows = await dataSource.query<Array<{ name: string }>>(
+      'SELECT name FROM auth_migrations',
+    );
+    expect(rows).toEqual([{ name: 'InitialAuthSchema1797000000000' }]);
   });
 
   it('rollback credential khi ghi outbox lỗi', async () => {
@@ -102,7 +113,7 @@ integration('Auth với PostgreSQL thật', () => {
     );
 
     expect(await credentials.findByEmail('rollback@example.com')).toBeNull();
-    const { rows } = await database.query(
+    const rows = await dataSource.query<unknown[]>(
       `SELECT 1 FROM auth_outbox_events WHERE payload->>'email' = 'rollback@example.com'`,
     );
     expect(rows).toHaveLength(0);
@@ -190,11 +201,15 @@ integration('Auth với PostgreSQL thật', () => {
 
   describe('hàng đợi outbox', () => {
     async function clearQueue() {
-      await database.query('DELETE FROM auth_outbox_events');
+      await dataSource.query('DELETE FROM auth_outbox_events');
     }
     async function enqueue(userId: string) {
-      await credentials.inTransaction((tx) =>
-        outbox.enqueue({ userId, action: 'CREATE', version: 1 }, tx, 'req'),
+      await credentials.inTransaction((manager) =>
+        outbox.enqueue(
+          { userId, action: 'CREATE', version: 1 },
+          manager,
+          'req',
+        ),
       );
     }
 
@@ -236,20 +251,22 @@ integration('Auth với PostgreSQL thật', () => {
       const again = (await outbox.claimNext('new-lease', 30_000))!;
 
       await outbox.markPublished(again.eventId, 'old-lease');
-      const stillPending = await database.query(
-        `SELECT published_at FROM auth_outbox_events WHERE event_id = $1`,
-        [again.eventId],
-      );
+      const [stillPending] = await dataSource.query<
+        Array<{ published_at: Date | null }>
+      >(`SELECT published_at FROM auth_outbox_events WHERE event_id = $1`, [
+        again.eventId,
+      ]);
       await outbox.markPublished(again.eventId, 'new-lease');
-      const published = await database.query(
-        `SELECT published_at FROM auth_outbox_events WHERE event_id = $1`,
-        [again.eventId],
-      );
+      const [published] = await dataSource.query<
+        Array<{ published_at: Date | null }>
+      >(`SELECT published_at FROM auth_outbox_events WHERE event_id = $1`, [
+        again.eventId,
+      ]);
 
       expect(again.eventId).toBe(first.eventId);
       expect(again.attempts).toBe(2);
-      expect(stillPending.rows[0].published_at).toBeNull();
-      expect(published.rows[0].published_at).toBeInstanceOf(Date);
+      expect(stillPending.published_at).toBeNull();
+      expect(published.published_at).toBeInstanceOf(Date);
     });
 
     it('hẹn gửi lại nhả lease và ghi lý do; sự kiện chưa đến hạn không được nhận', async () => {
@@ -265,7 +282,9 @@ integration('Auth với PostgreSQL thật', () => {
       );
 
       await expect(outbox.claimNext('lease-x', 30_000)).resolves.toBeNull();
-      const { rows } = await database.query(
+      const rows = await dataSource.query<
+        Array<{ lease_token: string | null; last_error: string | null }>
+      >(
         `SELECT lease_token, last_error FROM auth_outbox_events WHERE event_id = $1`,
         [event.eventId],
       );
@@ -280,12 +299,12 @@ integration('Auth với PostgreSQL thật', () => {
       await enqueue('user-old');
       await enqueue('user-new');
       await enqueue('user-pending');
-      await database.query(
+      await dataSource.query(
         `UPDATE auth_outbox_events
             SET published_at = now() - interval '8 days'
           WHERE aggregate_id = 'user-old'`,
       );
-      await database.query(
+      await dataSource.query(
         `UPDATE auth_outbox_events SET published_at = now()
           WHERE aggregate_id = 'user-new'`,
       );
@@ -293,7 +312,7 @@ integration('Auth với PostgreSQL thật', () => {
       const removed = await outbox.purgePublished(7 * 24 * 60 * 60 * 1000);
 
       expect(removed).toBe(1);
-      const { rows } = await database.query<{ aggregate_id: string }>(
+      const rows = await dataSource.query<Array<{ aggregate_id: string }>>(
         `SELECT aggregate_id FROM auth_outbox_events ORDER BY id`,
       );
       expect(rows.map((row) => row.aggregate_id)).toEqual([

@@ -1,7 +1,7 @@
 import { UnauthorizedException } from '@nestjs/common';
 import axios from 'axios';
 
-import { newObjectId } from '../../database/sql';
+import { newObjectId } from '../../database/mongo-shape';
 import { AuthService } from './auth.service';
 
 describe('AuthService refresh token', () => {

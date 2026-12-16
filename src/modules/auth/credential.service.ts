@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { EntityManager } from 'typeorm';
 
 import { normalizeRole, Role, ROLES } from '../../common/enums/role.enum';
 import { requireUserPayload } from '../../common/utils/authenticated-user.util';
 import { InFlightReads } from '../../common/utils/in-flight-reads';
-import type { Queryable } from '../../database/database.service';
 import { OutboxRepository } from '../outbox/outbox.repository';
 import { RedisService } from '../redis/redis.service';
 import {
@@ -52,7 +52,7 @@ export class CredentialService {
     username: string,
     requestId: string,
   ): Promise<CredentialRow> {
-    return this.credentials.inTransaction(async (tx) => {
+    return this.credentials.inTransaction(async (manager) => {
       const cred = await this.credentials.create(
         {
           email,
@@ -61,9 +61,9 @@ export class CredentialService {
           syncVersion: 1,
           syncUsername: username,
         },
-        tx,
+        manager,
       );
-      await this.enqueueProfile(cred, 'CREATE', 1, tx, requestId);
+      await this.enqueueProfile(cred, 'CREATE', 1, manager, requestId);
       return cred;
     });
   }
@@ -163,16 +163,16 @@ export class CredentialService {
   ): Promise<CredentialRow> {
     this.identityReads.invalidate(userId);
     try {
-      return await this.credentials.inTransaction(async (tx) => {
+      return await this.credentials.inTransaction(async (manager) => {
         const cred =
           action === 'DELETE'
-            ? await this.credentials.delete(userId, tx)
-            : await this.credentials.update(userId, changes, tx);
+            ? await this.credentials.delete(userId, manager)
+            : await this.credentials.update(userId, changes, manager);
         if (!cred)
           throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
         const version =
           action === 'DELETE' ? (cred.syncVersion ?? 0) + 1 : cred.syncVersion;
-        await this.enqueueProfile(cred, action, version, tx, requestId);
+        await this.enqueueProfile(cred, action, version, manager, requestId);
         return cred;
       });
     } finally {
@@ -185,7 +185,7 @@ export class CredentialService {
     cred: CredentialRow,
     action: string,
     version: number,
-    tx: Queryable,
+    manager: EntityManager,
     requestId: string,
   ): Promise<void> {
     await this.outbox.enqueue(
@@ -201,7 +201,7 @@ export class CredentialService {
               username: cred.syncUsername || cred.email.split('@')[0],
             }),
       },
-      tx,
+      manager,
       requestId,
     );
   }

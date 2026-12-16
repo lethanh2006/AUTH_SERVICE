@@ -38,49 +38,16 @@ ghi trực tiếp vào database của User.
     bài toán kinh điển của CSDL quan hệ: một transaction thường, và worker nhận sự kiện
     bằng `FOR UPDATE SKIP LOCKED` nên nhiều worker không bao giờ nhận trùng. Bản MongoDB
     phải có replica set chỉ vì điều này.
-  - Schema nằm trong `src/database/migrations.ts` và tự áp dụng khi khởi động. Sự kiện
-    đã gửi được dọn sau 7 ngày bằng tác vụ định kỳ của publisher (PostgreSQL không có TTL).
+  - Truy cập qua TypeORM: entity trong `src/database/entities/`, migration trong
+    `src/database/migrations/` tự chạy khi khởi động (bảng `auth_migrations`; tắt bằng
+    `AUTH_DB_RUN_MIGRATIONS=false`). Sự kiện đã gửi được dọn sau 7 ngày bằng tác vụ định kỳ
+    của publisher (PostgreSQL không có TTL).
 - **Redis** giữ OTP (5 phút), khóa giới hạn gửi OTP (60 giây), đếm lần nhập sai và id
   refresh token (30 ngày). Đây là dữ liệu tạm có TTL nên đúng chỗ. Redis chạy
   `noeviction`: đầy bộ nhớ thì ghi lỗi chứ không đá refresh token đi.
 
 Id tài khoản vẫn là ObjectId 24 ký tự hex vì nó là `userId` ở mọi service khác. Đánh giá đầy
 đủ: [docs/DATA_STORES.md](../docs/DATA_STORES.md).
-
-### Chuyển dữ liệu từ MongoDB (cutover một lần)
-
-Auth là service nhạy cảm nhất nên làm theo đúng thứ tự, lúc ít người dùng:
-
-1. **Dựng PostgreSQL trên VPS.** Thêm service `auth-postgres` vào Compose đang chạy trên VPS
-   (mẫu ở `compose.yaml` và `compose.vps.yaml`), đặt `AUTH_POSTGRES_USER/PASSWORD/DB`, rồi
-   `docker compose up -d --wait auth-postgres`. Container Auth cần thêm `AUTH_DB_HOST=auth-postgres`,
-   `AUTH_DB_PORT=5432`, `AUTH_DB_USER`, `AUTH_DB_PASSWORD`, `AUTH_DB_NAME`. Compose trên VPS được
-   quản lý riêng nên sửa file trong repo này không tự đổi gì ở đó.
-2. **Chạy thử, chưa ghi gì.** Từ máy có quyền tới Atlas và tới PostgreSQL của VPS (ví dụ qua SSH tunnel):
-
-   ```bash
-   npm ci && npm run build
-   MONGO_URL='mongodb+srv://…' MONGO_DB_NAME=nrapp \
-   AUTH_DB_HOST=127.0.0.1 AUTH_DB_PORT=5435 AUTH_DB_USER=… AUTH_DB_PASSWORD=… AUTH_DB_NAME=… \
-   npm run migrate:from-mongo -- --dry-run
-   ```
-
-   Lệnh chỉ đọc MongoDB, ghi trong một transaction rồi ROLLBACK, và in số lượng đọc, ghi, bỏ qua
-   kèm lý do từng bản ghi bị bỏ (thiếu email hoặc passwordHash, trùng email, id hỏng). Role cũ ngoài
-   `admin` được hạ về `user`, đúng như `normalizeAppRole` vẫn làm khi đọc. Xử lý các bản ghi bị bỏ
-   trước khi tiếp tục.
-3. **Dừng Auth, chuyển thật.** Dừng container Auth cũ (để không có tài khoản hay đổi role nào ghi
-   vào Atlas sau lần chuyển), chạy lại lệnh trên không có `--dry-run`. Chạy lại nhiều lần an toàn.
-   Chỉ các sự kiện outbox **chưa gửi** được chuyển; sự kiện đã gửi chỉ để tra cứu.
-4. **Triển khai bản mới.** Image Auth bản PostgreSQL khởi động, chạy migration và gửi nốt các sự
-   kiện đã chuyển sang `user-profile-sync`. Nếu kết nối PostgreSQL lỗi thì service không khởi động
-   được và bộ nhận triển khai quay về image cũ (vẫn đọc Atlas).
-5. **Kiểm tra rồi mới dọn.** Đăng nhập, làm mới token, đổi role bằng một tài khoản thử; kiểm tra
-   `auth_outbox_events` tiến về đã gửi. Giữ collection `credentials` trong Atlas một thời gian làm bản
-   dự phòng; xóa sau khi `auth.dump` đã xuất hiện trong backup (xem `nrapp-backup/README.md`).
-
-Quay lại MongoDB nghĩa là triển khai lại image cũ; tài khoản tạo hoặc đổi sau cutover chỉ nằm ở
-PostgreSQL và không tự quay về Atlas.
 
 ## HTTP API
 
@@ -160,6 +127,15 @@ npm test
 npm run build
 ```
 
+Migration TypeORM tự chạy khi service khởi động. Xem, chạy hoặc hoàn tác bằng tay (đọc `.env`
+như service):
+
+```bash
+npm run migration:show
+npm run migration:run
+npm run migration:revert
+```
+
 Bộ test với PostgreSQL thật (transaction credential + outbox, nhận sự kiện song song, khóa
 thuê, dọn sự kiện đã gửi) bị bỏ qua nếu không có server. Đặt `AUTH_TEST_DATABASE_URL` trỏ tới
 một server cho phép tạo database; mỗi lần chạy tạo một database riêng rồi xóa:
@@ -168,10 +144,7 @@ một server cho phép tạo database; mỗi lần chạy tạo một database r
 AUTH_TEST_DATABASE_URL='postgres://user:pass@127.0.0.1:5435/postgres' npm test
 ```
 
-## CI/CD
+## CI
 
 `.github/workflows/ci.yml` dùng reusable workflow kiểm tra Node.js đã pin từ
-[Logger](https://github.com/lethanh2006/Logger). Push thành công vào nhánh mặc
-định sẽ kích hoạt `.github/workflows/cd.yml` và deploy đúng commit thông qua
-reusable VPS deployment workflow đã pin. Xem [.github/CI.md](.github/CI.md) để
-biết secret cần thiết và quy trình phát hành.
+[Logger](https://github.com/lethanh2006/Logger). Xem [.github/CI.md](.github/CI.md).
