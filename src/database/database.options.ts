@@ -46,7 +46,7 @@ export function authDatabaseOptions(): TypeOrmModuleOptions &
     retryAttempts: 10,
     retryDelay: 3000,
     // Mỗi request chỉ chạy vài câu ngắn; 10 kết nối đủ tải và chừa chỗ trong max_connections
-    // của PostgreSQL (20–30 ở cụm Kubernetes) cho bản thứ hai, migration và psql.
+    // của PostgreSQL cho bản thứ hai, migration và psql.
     poolSize: 10,
     // Driver pg mặc định chờ kết nối vô hạn; database không tới được thì báo lỗi sau 5 giây.
     connectTimeoutMS: 5_000,
