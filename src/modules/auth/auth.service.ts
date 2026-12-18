@@ -168,7 +168,6 @@ export class AuthService {
         user: {
           _id: String(credential._id),
           email: credential.email,
-          username: userPayload.username || '',
           role: normalizeRole(credential.role),
         },
       };
@@ -247,11 +246,11 @@ export class AuthService {
       }
 
       const session = await this.issueSessionTokens(cred);
-      // Tên Google chỉ để Gateway đặt tên khi tạo hồ sơ lần đầu; token không mang username.
+      // Gateway dùng tên Google để đặt tên khi tạo hồ sơ lần đầu; token không mang username.
       return {
         message: 'Đăng nhập bằng Google thành công!',
         ...session,
-        user: { ...session.user, username: name },
+        googleName: name,
       };
     } catch (error: unknown) {
       const errorMessage = toError(error).message;

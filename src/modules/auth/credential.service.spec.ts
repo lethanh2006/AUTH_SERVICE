@@ -122,7 +122,7 @@ describe('Ghi tài khoản ở Auth', () => {
     });
   });
 
-  it('tài khoản Google mới: tạo tài khoản, trả tên Google để Gateway đặt tên hồ sơ', async () => {
+  it('tài khoản Google mới: tạo tài khoản, trả tên Google ngoài token để Gateway đặt tên hồ sơ', async () => {
     jest.spyOn(OAuth2Client.prototype, 'verifyIdToken').mockResolvedValue({
       getPayload: () => ({
         email: cred.email,
@@ -139,7 +139,7 @@ describe('Ghi tài khoản ở Auth', () => {
       passwordHash: expect.any(String) as string,
       role: 'user',
     });
-    expect(session.user.username).toBe('Google Name');
+    expect(session.googleName).toBe('Google Name');
     expect(jwt.sign).toHaveBeenCalledWith({
       user: { _id: userId, email: cred.email, role: 'user' },
       tokenType: 'access',

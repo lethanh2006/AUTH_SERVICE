@@ -53,7 +53,7 @@ describe('Auth introspection concurrent reads', () => {
     return { service, credentialService, credentials, jwt };
   }
 
-  it('xác minh từng token, gộp lượt đọc DB và giữ username của từng token', async () => {
+  it('xác minh từng token, gộp lượt đọc DB và trả danh tính mới từ DB (không có username)', async () => {
     const { service, credentials, jwt } = setup();
     const result = await Promise.all([
       service.validateToken('name-1'),
@@ -61,11 +61,10 @@ describe('Auth introspection concurrent reads', () => {
     ]);
     expect(jwt.verify).toHaveBeenCalledTimes(2);
     expect(credentials.findIdentity).toHaveBeenCalledTimes(1);
-    expect(result.map((value) => value.user?.username)).toEqual([
-      'name-1',
-      'name-2',
+    expect(result.map((value) => value.user)).toEqual([
+      { _id: userId, email: original.email, role: 'user' },
+      { _id: userId, email: original.email, role: 'user' },
     ]);
-    expect(result.map((value) => value.user?.role)).toEqual(['user', 'user']);
     await service.validateToken('name-3');
     expect(credentials.findIdentity).toHaveBeenCalledTimes(2);
   });
