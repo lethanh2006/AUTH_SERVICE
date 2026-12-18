@@ -43,8 +43,7 @@ bộ khi tạo phiên; User chưa có hồ sơ thì dùng tên dự phòng.
   refresh token (30 ngày). Đây là dữ liệu tạm có TTL nên đúng chỗ. Redis chạy
   `noeviction`: đầy bộ nhớ thì ghi lỗi chứ không đá refresh token đi.
 
-Id tài khoản vẫn là ObjectId 24 ký tự hex vì nó là `userId` ở mọi service khác. Đánh giá đầy
-đủ: [docs/DATA_STORES.md](../docs/DATA_STORES.md).
+Id tài khoản vẫn là ObjectId 24 ký tự hex vì nó là `userId` ở mọi service khác.
 
 ## HTTP API
 
