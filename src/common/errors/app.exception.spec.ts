@@ -6,15 +6,15 @@ import { ERRORS } from './error-codes';
 
 describe('AppException', () => {
   it('lấy status và thông báo theo mã; bộ lọc lỗi trả mã cho client', () => {
-    const error = new AppException('ROLE_FORBIDDEN');
+    const error = new AppException('AUTH_REQUIRED');
 
-    expect(error.getStatus()).toBe(ERRORS.ROLE_FORBIDDEN.status);
+    expect(error.getStatus()).toBe(ERRORS.AUTH_REQUIRED.status);
     expect(
       handleOriginHttpException(appLogger, error, { requestId: 'req-1' }).body,
     ).toEqual({
-      statusCode: ERRORS.ROLE_FORBIDDEN.status,
-      code: 'ROLE_FORBIDDEN',
-      message: ERRORS.ROLE_FORBIDDEN.message,
+      statusCode: ERRORS.AUTH_REQUIRED.status,
+      code: 'AUTH_REQUIRED',
+      message: ERRORS.AUTH_REQUIRED.message,
       requestId: 'req-1',
     });
   });
