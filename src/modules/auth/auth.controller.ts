@@ -38,11 +38,8 @@ export class AuthController {
   ) {}
 
   @Post('register')
-  register(
-    @Body() registerDto: RegisterDto,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.authService.register(registerDto, requestId);
+  register(@Body() registerDto: RegisterDto) {
+    return this.authService.register(registerDto);
   }
 
   @Post('login')
@@ -86,12 +83,8 @@ export class AuthController {
   @Patch('users/:id/role')
   @HttpCode(HttpStatus.OK)
   @Roles(Role.ADMIN)
-  updateUserRole(
-    @Param('id') id: string,
-    @Body() body: UpdateUserRoleDto,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.credentialService.updateUserRole(id, body.role, requestId);
+  updateUserRole(@Param('id') id: string, @Body() body: UpdateUserRoleDto) {
+    return this.credentialService.updateUserRole(id, body.role);
   }
 
   @Post('refresh')
@@ -123,22 +116,21 @@ export class AuthController {
   updateMyEmail(
     @Headers('x-user-payload') userPayload: string,
     @Body() body: { email: string },
-    @Headers('x-request-id') requestId: string,
   ) {
-    return this.credentialService.updateMyEmail(
-      userPayload,
-      body.email,
-      requestId,
-    );
+    return this.credentialService.updateMyEmail(userPayload, body.email);
   }
 
   @Delete('me')
   @Authenticated()
-  deleteMyAccount(
-    @Headers('x-user-payload') userPayload: string,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.credentialService.deleteMyAccount(userPayload, requestId);
+  deleteMyAccount(@Headers('x-user-payload') userPayload: string) {
+    return this.credentialService.deleteMyAccount(userPayload);
+  }
+
+  /** Email và vai trò của mọi tài khoản; Gateway ghép với username bên User cho danh bạ admin. */
+  @Get('users')
+  @Roles(Role.ADMIN)
+  listUsersByAdmin() {
+    return this.credentialService.listUsersByAdmin();
   }
 
   @Get('users/:userId')
@@ -149,10 +141,7 @@ export class AuthController {
 
   @Delete('users/:userId')
   @Roles(Role.ADMIN)
-  deleteUserByAdmin(
-    @Param('userId') userId: string,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.credentialService.deleteUserByAdmin(userId, requestId);
+  deleteUserByAdmin(@Param('userId') userId: string) {
+    return this.credentialService.deleteUserByAdmin(userId);
   }
 }

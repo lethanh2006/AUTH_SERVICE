@@ -64,19 +64,15 @@ export class AuthService {
     );
   }
 
-  async register(registerDto: RegisterDto, requestId: string) {
-    const { email, password, username } = registerDto;
+  /** Chỉ tạo tài khoản; Gateway tạo hồ sơ (username) bên User sau khi bước này thành công. */
+  async register(registerDto: RegisterDto) {
+    const { email, password } = registerDto;
     const existingCred = await this.credentialRepository.findByEmail(email);
     if (existingCred) {
       throw new BadRequestException('Email đã được đăng ký trước đó!');
     }
     const passwordHash = await bcrypt.hash(password, 10);
-    const newCred = await this.credentialService.create(
-      email,
-      passwordHash,
-      username,
-      requestId,
-    );
+    const newCred = await this.credentialService.create(email, passwordHash);
     return {
       message: 'Đăng ký tài khoản thành công. Hãy đăng nhập để nhận mã OTP.',
       userId: newCred._id,
@@ -266,12 +262,7 @@ export class AuthService {
         await this.credentialRepository.findByEmail(email);
       if (!cred) {
         const passwordHash = await bcrypt.hash(randomUUID(), 10);
-        cred = await this.credentialService.create(
-          email,
-          passwordHash,
-          name,
-          requestId,
-        );
+        cred = await this.credentialService.create(email, passwordHash);
       }
 
       const username = await this.loadUsername(cred._id, requestId, name);

@@ -1,14 +1,11 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { EntityManager } from 'typeorm';
 
 import { normalizeRole, Role, ROLES } from '../../common/enums/role.enum';
 import { requireUserPayload } from '../../common/utils/authenticated-user.util';
 import { InFlightReads } from '../../common/utils/in-flight-reads';
-import { OutboxRepository } from '../outbox/outbox.repository';
 import { RedisService } from '../redis/redis.service';
 import {
-  type CredentialChanges,
   type CredentialIdentity,
   CredentialRepository,
   type CredentialRow,
@@ -16,8 +13,8 @@ import {
 import { refreshTokenKey } from './refresh-token-key';
 
 /**
- * Quản lý bản ghi tài khoản. Mỗi thay đổi được ghi cùng sự kiện đồng bộ profile
- * (outbox) trong một transaction, và chặn cache danh tính để không phục vụ dữ liệu cũ.
+ * Quản lý bản ghi tài khoản: email, mật khẩu và vai trò (username thuộc User Service). Mỗi
+ * thay đổi chặn cache danh tính để introspect không phục vụ dữ liệu cũ.
  */
 @Injectable()
 export class CredentialService {
@@ -26,7 +23,6 @@ export class CredentialService {
   constructor(
     private readonly credentials: CredentialRepository,
     private readonly redisService: RedisService,
-    private readonly outbox: OutboxRepository,
     configService: ConfigService,
   ) {
     const ttlMs = Number(
@@ -46,39 +42,18 @@ export class CredentialService {
     );
   }
 
-  async create(
-    email: string,
-    passwordHash: string,
-    username: string,
-    requestId: string,
-  ): Promise<CredentialRow> {
-    return this.credentials.inTransaction(async (manager) => {
-      const cred = await this.credentials.create(
-        {
-          email,
-          passwordHash,
-          role: Role.USER,
-          syncVersion: 1,
-          syncUsername: username,
-        },
-        manager,
-      );
-      await this.enqueueProfile(cred, 'CREATE', 1, manager, requestId);
-      return cred;
-    });
+  create(email: string, passwordHash: string): Promise<CredentialRow> {
+    return this.credentials.create({ email, passwordHash, role: Role.USER });
   }
 
-  async updateUserRole(userId: string, newRole: string, requestId: string) {
+  async updateUserRole(userId: string, newRole: string) {
     const normalizedRole = newRole.trim().toLowerCase() as Role;
     if (!ROLES.includes(normalizedRole)) {
       throw new BadRequestException(`Vai trò ${newRole} không hợp lệ!`);
     }
 
-    await this.changeCredential(
-      userId,
-      'UPDATE_ROLE',
-      { role: normalizedRole },
-      requestId,
+    await this.changeCredential(userId, () =>
+      this.credentials.update(userId, { role: normalizedRole }),
     );
 
     return {
@@ -93,11 +68,7 @@ export class CredentialService {
     return this.profileOf(user._id);
   }
 
-  async updateMyEmail(
-    userPayloadBase64: string,
-    email: string,
-    requestId: string,
-  ) {
+  async updateMyEmail(userPayloadBase64: string, email: string) {
     const user = requireUserPayload(userPayloadBase64);
 
     if (await this.credentials.isEmailTakenByOther(email, user._id)) {
@@ -106,11 +77,8 @@ export class CredentialService {
       );
     }
 
-    const cred = await this.changeCredential(
-      user._id,
-      'UPDATE_EMAIL',
-      { email },
-      requestId,
+    const cred = await this.changeCredential(user._id, () =>
+      this.credentials.update(user._id, { email }),
     );
 
     return {
@@ -119,10 +87,12 @@ export class CredentialService {
     };
   }
 
-  async deleteMyAccount(userPayloadBase64: string, requestId: string) {
+  async deleteMyAccount(userPayloadBase64: string) {
     const user = requireUserPayload(userPayloadBase64);
 
-    await this.changeCredential(user._id, 'DELETE', {}, requestId);
+    await this.changeCredential(user._id, () =>
+      this.credentials.delete(user._id),
+    );
     await this.redisService.del(refreshTokenKey(String(user._id)));
 
     return {
@@ -134,8 +104,19 @@ export class CredentialService {
     return this.profileOf(userId);
   }
 
-  async deleteUserByAdmin(userId: string, requestId: string) {
-    await this.changeCredential(userId, 'DELETE', {}, requestId);
+  async listUsersByAdmin() {
+    const identities = await this.credentials.listIdentities();
+    return {
+      users: identities.map(({ _id, email, role }) => ({
+        _id,
+        email,
+        role: normalizeRole(role),
+      })),
+    };
+  }
+
+  async deleteUserByAdmin(userId: string) {
+    await this.changeCredential(userId, () => this.credentials.delete(userId));
     await this.redisService.del(refreshTokenKey(String(userId)));
 
     return {
@@ -155,54 +136,19 @@ export class CredentialService {
     };
   }
 
-  private async changeCredential(
+  private async changeCredential<T>(
     userId: string,
-    action: 'UPDATE_EMAIL' | 'UPDATE_ROLE' | 'DELETE',
-    changes: CredentialChanges,
-    requestId: string,
-  ): Promise<CredentialRow> {
+    write: () => Promise<T | null | false>,
+  ): Promise<T> {
     this.identityReads.invalidate(userId);
     try {
-      return await this.credentials.inTransaction(async (manager) => {
-        const cred =
-          action === 'DELETE'
-            ? await this.credentials.delete(userId, manager)
-            : await this.credentials.update(userId, changes, manager);
-        if (!cred)
-          throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
-        const version =
-          action === 'DELETE' ? (cred.syncVersion ?? 0) + 1 : cred.syncVersion;
-        await this.enqueueProfile(cred, action, version, manager, requestId);
-        return cred;
-      });
+      const result = await write();
+      if (!result)
+        throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
+      return result;
     } finally {
-      // Chặn mọi lượt đọc/điền cache cũ đang chạy đua với transaction, kể cả khi lỗi.
+      // Chặn mọi lượt đọc/điền cache cũ đang chạy đua với lượt ghi, kể cả khi lỗi.
       this.identityReads.invalidate(userId);
     }
-  }
-
-  private async enqueueProfile(
-    cred: CredentialRow,
-    action: string,
-    version: number,
-    manager: EntityManager,
-    requestId: string,
-  ): Promise<void> {
-    await this.outbox.enqueue(
-      {
-        action,
-        userId: String(cred._id),
-        version,
-        ...(action === 'DELETE'
-          ? {}
-          : {
-              email: cred.email,
-              role: normalizeRole(cred.role),
-              username: cred.syncUsername || cred.email.split('@')[0],
-            }),
-      },
-      manager,
-      requestId,
-    );
   }
 }

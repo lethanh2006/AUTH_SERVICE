@@ -8,7 +8,6 @@ describe('Auth introspection concurrent reads', () => {
     _id: userId,
     email: 'user@example.com',
     role: 'user',
-    syncVersion: 1,
   };
 
   function setup(cacheTtlMs = 0) {
@@ -22,13 +21,10 @@ describe('Auth introspection concurrent reads', () => {
         },
       ),
       delete: jest.fn(() => {
-        const previous = credential;
+        const existed = credential !== null;
         credential = null;
-        return Promise.resolve(previous);
+        return Promise.resolve(existed);
       }),
-      inTransaction: jest.fn((work: (session: object) => Promise<unknown>) =>
-        work({}),
-      ),
     };
     const jwt = {
       verify: jest.fn((token: string) => {
@@ -44,7 +40,6 @@ describe('Auth introspection concurrent reads', () => {
     const credentialService = new CredentialService(
       credentials as unknown as CredentialRepository,
       redis as never,
-      { enqueue: jest.fn().mockResolvedValue(undefined) } as never,
       config as never,
     );
     const service = new AuthService(
@@ -103,7 +98,7 @@ describe('Auth introspection concurrent reads', () => {
     );
     const oldRead = service.validateToken('old');
     await Promise.resolve();
-    await credentialService.updateUserRole(userId, 'admin', 'request-id');
+    await credentialService.updateUserRole(userId, 'admin');
     const fresh = await service.validateToken('fresh');
     expect(fresh.user?.role).toBe('admin');
     expect(credentials.findIdentity).toHaveBeenCalledTimes(2);
@@ -117,7 +112,7 @@ describe('Auth introspection concurrent reads', () => {
     expect((await service.validateToken('one')).user?.role).toBe('user');
     expect((await service.validateToken('two')).user?.role).toBe('user');
     expect(credentials.findIdentity).toHaveBeenCalledTimes(1);
-    await credentialService.updateUserRole(userId, 'admin', 'request-id');
+    await credentialService.updateUserRole(userId, 'admin');
     expect((await service.validateToken('three')).user?.role).toBe('admin');
     expect(credentials.findIdentity).toHaveBeenCalledTimes(2);
   });
@@ -125,7 +120,7 @@ describe('Auth introspection concurrent reads', () => {
   it('xoá cache danh tính sau khi xoá tài khoản', async () => {
     const { service, credentialService, credentials } = setup(2000);
     expect((await service.validateToken('one')).valid).toBe(true);
-    await credentialService.deleteUserByAdmin(userId, 'request-id');
+    await credentialService.deleteUserByAdmin(userId);
     expect((await service.validateToken('two')).valid).toBe(false);
     expect(credentials.findIdentity).toHaveBeenCalledTimes(2);
   });
@@ -140,7 +135,7 @@ describe('Auth introspection concurrent reads', () => {
     );
     const oldRead = service.validateToken('old');
     await Promise.resolve();
-    await credentialService.deleteUserByAdmin(userId, 'request-id');
+    await credentialService.deleteUserByAdmin(userId);
     expect(await service.validateToken('new')).toEqual({
       valid: false,
       message: 'Tài khoản không còn tồn tại',

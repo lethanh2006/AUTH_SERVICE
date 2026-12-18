@@ -20,13 +20,6 @@ export class CredentialEntity {
   @Column({ name: 'password_hash', type: 'text' })
   passwordHash!: string;
 
-  @Column({ name: 'sync_version', type: 'integer', default: 0 })
-  syncVersion!: number;
-
-  /** Chỉ dùng khi tạo read model; username hiện tại vẫn thuộc User Service. */
-  @Column({ name: 'sync_username', type: 'text', nullable: true })
-  syncUsername!: string | null;
-
   @Column({ type: 'text', default: 'user' })
   role!: string;
 

@@ -2,8 +2,8 @@ import type { TypeOrmModuleOptions } from '@nestjs/typeorm';
 import type { DataSourceOptions } from 'typeorm';
 
 import { CredentialEntity } from './entities/credential.entity';
-import { OutboxEventEntity } from './entities/outbox-event.entity';
 import { InitialAuthSchema1797000000000 } from './migrations/1797000000000-initial-auth-schema';
+import { RemoveProfileOutbox1797000001000 } from './migrations/1797000001000-remove-profile-outbox';
 
 function positiveInteger(value: string | undefined, fallback: number): number {
   const parsed = Number(value ?? fallback);
@@ -32,8 +32,11 @@ export function authDatabaseOptions(): TypeOrmModuleOptions &
     username: requiredEnvironment('AUTH_DB_USER'),
     password: requiredEnvironment('AUTH_DB_PASSWORD'),
     database: requiredEnvironment('AUTH_DB_NAME'),
-    entities: [CredentialEntity, OutboxEventEntity],
-    migrations: [InitialAuthSchema1797000000000],
+    entities: [CredentialEntity],
+    migrations: [
+      InitialAuthSchema1797000000000,
+      RemoveProfileOutbox1797000001000,
+    ],
     // Schema luôn khớp code lúc khởi động; tắt khi chạy nhiều bản cùng lúc và migrate bằng tay.
     migrationsRun:
       process.env.AUTH_DB_RUN_MIGRATIONS?.toLowerCase() !== 'false',

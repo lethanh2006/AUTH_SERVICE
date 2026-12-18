@@ -3,7 +3,6 @@ import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 
 import { createJwtKey } from '../../common/config/jwt-secret';
-import { OutboxModule } from '../outbox/outbox.module';
 import { RabbitMQModule } from '../rabbitmq/rabbitmq.module';
 import { RedisModule } from '../redis/redis.module';
 import { AuthController } from './auth.controller';
@@ -23,7 +22,6 @@ import { CredentialService } from './credential.service';
       }),
       inject: [ConfigService],
     }),
-    OutboxModule,
     RedisModule,
     RabbitMQModule,
   ],

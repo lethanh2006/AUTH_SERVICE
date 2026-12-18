@@ -26,14 +26,14 @@ describe('RabbitMQ publisher confirms của Auth', () => {
     channel.sendToQueue.mockReturnValue(false);
     let completed = false;
     const publish = service
-      .publish('user-profile-sync', { action: 'CREATE' }, 'req')
+      .publish('send-otp', { to: 'a@example.com' }, 'req')
       .then(() => {
         completed = true;
       });
     await new Promise((resolve) => setImmediate(resolve));
     expect(completed).toBe(false);
     expect(channel.sendToQueue).toHaveBeenCalledWith(
-      'user-profile-sync',
+      'send-otp',
       expect.any(Buffer),
       expect.objectContaining({ persistent: true, mandatory: true }),
       expect.any(Function),
@@ -43,9 +43,9 @@ describe('RabbitMQ publisher confirms của Auth', () => {
     expect(completed).toBe(true);
     expect(channel.listenerCount('return')).toBe(0);
   });
-  it('broker nack thì publish thất bại để relay retry', async () => {
+  it('broker nack thì publish thất bại để báo lỗi gửi OTP', async () => {
     const { service, channel } = setup();
-    const publish = service.publish('user-profile-sync', {});
+    const publish = service.publish('send-otp', {});
     const expected = expect(publish).rejects.toThrow('Broker nack');
     await new Promise((resolve) => setImmediate(resolve));
     confirm(channel, new Error('Broker nack'));
@@ -53,7 +53,7 @@ describe('RabbitMQ publisher confirms của Auth', () => {
   });
   it('message không route được thì không coi confirm là gửi thành công', async () => {
     const { service, channel } = setup();
-    const publish = service.publish('user-profile-sync', {});
+    const publish = service.publish('send-otp', {});
     const expected = expect(publish).rejects.toThrow('not routed');
     await new Promise((resolve) => setImmediate(resolve));
     const options = (channel.sendToQueue.mock.calls[0] as unknown[])[2] as {

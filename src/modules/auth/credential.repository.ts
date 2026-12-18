@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager, Not } from 'typeorm';
+import { DataSource, Not } from 'typeorm';
 
 import { CredentialEntity } from '../../database/entities/credential.entity';
 import { asObjectId, compact, newObjectId } from '../../database/mongo-shape';
@@ -8,8 +8,6 @@ export interface CredentialRow {
   _id: string;
   email: string;
   passwordHash: string;
-  syncVersion: number;
-  syncUsername?: string;
   role: string;
   createdAt: Date;
   updatedAt: Date;
@@ -22,8 +20,6 @@ export interface NewCredential {
   email: string;
   passwordHash: string;
   role: string;
-  syncVersion: number;
-  syncUsername: string;
 }
 
 export interface CredentialChanges {
@@ -36,8 +32,6 @@ function toRow(credential: CredentialEntity): CredentialRow {
     _id: credential.id,
     email: credential.email,
     passwordHash: credential.passwordHash,
-    syncVersion: credential.syncVersion,
-    syncUsername: credential.syncUsername,
     role: credential.role,
     createdAt: credential.createdAt,
     updatedAt: credential.updatedAt,
@@ -80,6 +74,21 @@ export class CredentialRepository {
       : null;
   }
 
+  /** Danh bạ cho admin; cả công ty là một danh sách nên chưa phân trang, như danh bạ của User. */
+  async listIdentities(): Promise<CredentialIdentity[]> {
+    const credentials = await this.dataSource
+      .getRepository(CredentialEntity)
+      .find({
+        select: { id: true, email: true, role: true },
+        order: { email: 'ASC' },
+      });
+    return credentials.map((credential) => ({
+      _id: credential.id,
+      email: credential.email,
+      role: credential.role,
+    }));
+  }
+
   /** true nếu email đã thuộc về tài khoản khác `userId`. */
   async isEmailTakenByOther(email: string, userId: string): Promise<boolean> {
     const key = asObjectId(userId);
@@ -90,44 +99,31 @@ export class CredentialRepository {
     });
   }
 
-  /** Credential và sự kiện outbox phải cùng một transaction. */
-  inTransaction<T>(work: (manager: EntityManager) => Promise<T>): Promise<T> {
-    return this.dataSource.transaction(work);
-  }
-
-  async create(
-    data: NewCredential,
-    manager: EntityManager,
-  ): Promise<CredentialRow> {
-    const credentials = manager.getRepository(CredentialEntity);
+  async create(data: NewCredential): Promise<CredentialRow> {
+    const credentials = this.dataSource.getRepository(CredentialEntity);
     const credential = credentials.create({
       id: newObjectId(),
       email: data.email.trim(),
       passwordHash: data.passwordHash,
       role: data.role,
-      syncVersion: data.syncVersion,
-      syncUsername: data.syncUsername,
     });
     await credentials.insert(credential);
     return toRow(credential);
   }
 
-  /** Áp thay đổi, tăng syncVersion và trả bản mới; null nếu không có tài khoản. */
+  /** Áp thay đổi và trả bản mới; null nếu không có tài khoản. */
   async update(
     id: string,
     changes: CredentialChanges,
-    manager: EntityManager,
   ): Promise<CredentialRow | null> {
     const key = asObjectId(id);
     if (!key) return null;
-    const credentials = manager.getRepository(CredentialEntity);
+    const credentials = this.dataSource.getRepository(CredentialEntity);
     const result = await credentials.update(
       { id: key },
       {
         ...(changes.email === undefined ? {} : { email: changes.email.trim() }),
         ...(changes.role === undefined ? {} : { role: changes.role }),
-        // Tăng ngay trong UPDATE: hai thay đổi đồng thời không cùng đọc một version cũ.
-        syncVersion: () => 'sync_version + 1',
       },
     );
     if (!result.affected) return null;
@@ -135,20 +131,13 @@ export class CredentialRepository {
     return credential ? toRow(credential) : null;
   }
 
-  /** Trả tài khoản vừa xóa; null nếu không có. */
-  async delete(
-    id: string,
-    manager: EntityManager,
-  ): Promise<CredentialRow | null> {
+  /** false nếu không có tài khoản để xóa. */
+  async delete(id: string): Promise<boolean> {
     const key = asObjectId(id);
-    if (!key) return null;
-    const credentials = manager.getRepository(CredentialEntity);
-    const credential = await credentials.findOne({
-      where: { id: key },
-      lock: { mode: 'pessimistic_write' },
-    });
-    if (!credential) return null;
-    await credentials.delete({ id: key });
-    return toRow(credential);
+    if (!key) return false;
+    const result = await this.dataSource
+      .getRepository(CredentialEntity)
+      .delete({ id: key });
+    return Boolean(result.affected);
   }
 }

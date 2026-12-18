@@ -7,7 +7,4 @@ export class RegisterDto {
   @IsNotEmpty({ message: 'Mật khẩu không được để trống' })
   @MinLength(6, { message: 'Mật khẩu phải chứa ít nhất 6 ký tự' })
   password!: string;
-
-  @IsNotEmpty({ message: 'Tên người dùng không được để trống' })
-  username!: string;
 }
