@@ -1,5 +1,3 @@
-import { BadRequestException, HttpStatus } from '@nestjs/common';
-
 import { AuthService } from './auth.service';
 
 describe('AuthService giới hạn thử OTP', () => {
@@ -37,7 +35,7 @@ describe('AuthService giới hạn thử OTP', () => {
 
     await expect(
       service.verifyOtp({ email: 'user@example.com', otp: '123456' }),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    ).rejects.toMatchObject({ code: 'OTP_INVALID' });
     expect(redisService.incrementWithExpiry).toHaveBeenCalledWith(
       'otp_attempts:user@example.com',
       5 * 60,
@@ -49,7 +47,7 @@ describe('AuthService giới hạn thử OTP', () => {
 
     await expect(
       service.verifyOtp({ email: 'user@example.com', otp: '123456' }),
-    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+    ).rejects.toMatchObject({ code: 'OTP_TOO_MANY_ATTEMPTS' });
     expect(redisService.del).toHaveBeenCalledWith('login_otp:user@example.com');
   });
 
@@ -58,7 +56,7 @@ describe('AuthService giới hạn thử OTP', () => {
 
     await expect(
       service.verifyOtp({ email: 'user@example.com', otp: '654321' }),
-    ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
+    ).rejects.toMatchObject({ code: 'OTP_TOO_MANY_ATTEMPTS' });
     expect(redisService.incrementWithExpiry).not.toHaveBeenCalled();
   });
 });

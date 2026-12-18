@@ -100,7 +100,7 @@ integration('Auth với PostgreSQL thật', () => {
     const created = await register('ok@example.com');
 
     await expect(register('ok@example.com')).rejects.toMatchObject({
-      status: 400,
+      code: 'EMAIL_TAKEN',
     });
     await expect(
       credentials.isEmailTakenByOther('other@example.com', created.userId),
@@ -123,10 +123,10 @@ integration('Auth với PostgreSQL thật', () => {
     expect(await credentials.findById(credential._id)).toBeNull();
     await expect(
       credentialService.updateUserRole(credential._id, 'user'),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'ACCOUNT_NOT_FOUND' });
     await expect(
       credentialService.deleteUserByAdmin(credential._id),
-    ).rejects.toMatchObject({ status: 400 });
+    ).rejects.toMatchObject({ code: 'ACCOUNT_NOT_FOUND' });
   });
 
   it('introspect chỉ đọc id, email và role; id sai định dạng hoặc không tồn tại thì null', async () => {

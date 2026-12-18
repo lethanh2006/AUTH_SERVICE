@@ -1,18 +1,12 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import {
-  BadRequestException,
-  HttpException,
-  HttpStatus,
-  Injectable,
-  Logger,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 
 import { normalizeRole } from '../../common/enums/role.enum';
+import { AppException } from '../../common/errors/app.exception';
 import { parseAuthenticatedUser } from '../../common/utils/authenticated-user.util';
 import { toError } from '../../common/utils/error.util';
 import { RabbitMQService } from '../rabbitmq/rabbitmq.service';
@@ -53,7 +47,7 @@ export class AuthService {
     const { email, password } = registerDto;
     const existingCred = await this.credentialRepository.findByEmail(email);
     if (existingCred) {
-      throw new BadRequestException('Email đã được đăng ký trước đó!');
+      throw new AppException('EMAIL_TAKEN');
     }
     const passwordHash = await bcrypt.hash(password, 10);
     const newCred = await this.credentialService.create(email, passwordHash);
@@ -67,21 +61,12 @@ export class AuthService {
   async login(loginDto: LoginDto, requestId: string) {
     const { email, password } = loginDto;
     const cred = await this.credentialRepository.findByEmail(email);
-    if (!cred) {
-      throw new BadRequestException('Email hoặc mật khẩu không hợp lệ!');
-    }
-    const isMatch = await bcrypt.compare(password, cred.passwordHash);
-    if (!isMatch) {
-      throw new BadRequestException('Email hoặc mật khẩu không hợp lệ!');
+    if (!cred || !(await bcrypt.compare(password, cred.passwordHash))) {
+      throw new AppException('LOGIN_INVALID');
     }
     const rateLimitKey = `otp:ratelimit:${email}`;
     const isRateLimited = await this.redisService.get(rateLimitKey);
-    if (isRateLimited) {
-      throw new HttpException(
-        'Vui lòng đợi 1 phút trước khi yêu cầu mã OTP mới.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    if (isRateLimited) throw new AppException('OTP_RESEND_TOO_SOON');
     const otp = randomInt(100000, 1000000).toString();
     await this.redisService.set(`login_otp:${email}`, otp, 5 * 60);
     await this.redisService.del(`otp_attempts:${email}`);
@@ -107,12 +92,7 @@ export class AuthService {
     const currentAttempts = Number(
       (await this.redisService.get(attemptKey)) ?? 0,
     );
-    if (currentAttempts >= 5) {
-      throw new HttpException(
-        'Bạn đã nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới.',
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
+    if (currentAttempts >= 5) throw new AppException('OTP_TOO_MANY_ATTEMPTS');
     const storedOtp = await this.redisService.get(otpKey);
     if (!storedOtp || storedOtp !== enteredOtp) {
       const attempts = await this.redisService.incrementWithExpiry(
@@ -121,19 +101,14 @@ export class AuthService {
       );
       if (attempts >= 5) {
         await this.redisService.del(otpKey);
-        throw new HttpException(
-          'Bạn đã nhập sai OTP quá nhiều lần. Vui lòng yêu cầu mã mới.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
+        throw new AppException('OTP_TOO_MANY_ATTEMPTS');
       }
-      throw new BadRequestException('Mã OTP không hợp lệ hoặc đã hết hạn!');
+      throw new AppException('OTP_INVALID');
     }
     await this.redisService.del(otpKey);
     await this.redisService.del(attemptKey);
     const cred = await this.credentialRepository.findByEmail(email);
-    if (!cred) {
-      throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
-    }
+    if (!cred) throw new AppException('ACCOUNT_NOT_FOUND');
     const session = await this.issueSessionTokens(cred);
     return {
       message: 'Xác thực thành công!',
@@ -141,126 +116,116 @@ export class AuthService {
     };
   }
 
-  /** Gateway gọi để kiểm tra access token; luôn trả `valid` thay vì ném lỗi. */
+  /**
+   * Gateway gọi để kiểm tra access token. Token sai trả `valid: false` kèm mã lỗi; lỗi Postgres
+   * thì ném tiếp để thành 5xx, không biến thành "token không hợp lệ" làm người dùng bị đăng xuất.
+   */
   async validateToken(token: string) {
-    try {
-      const decoded = this.jwtService.verify<Record<string, unknown>>(token);
-      if (decoded.tokenType === 'refresh') {
-        return {
-          valid: false,
-          message: 'Refresh token không thể dùng để truy cập API',
-        };
-      }
-      const userPayload = parseAuthenticatedUser(decoded.user);
-      if (!userPayload) {
-        return { valid: false, message: 'Token payload không hợp lệ' };
-      }
+    const decoded = this.verifyJwt(token);
+    const userPayload =
+      decoded && decoded.tokenType !== 'refresh'
+        ? parseAuthenticatedUser(decoded.user)
+        : null;
+    if (!userPayload) return { valid: false, code: 'TOKEN_INVALID' } as const;
 
-      const credential = await this.credentialService.findIdentity(
-        userPayload._id,
-      );
-      if (!credential) {
-        return { valid: false, message: 'Tài khoản không còn tồn tại' };
-      }
+    const credential = await this.credentialService.findIdentity(
+      userPayload._id,
+    );
+    if (!credential) return { valid: false, code: 'ACCOUNT_DELETED' } as const;
 
-      return {
-        valid: true,
-        user: {
-          _id: String(credential._id),
-          email: credential.email,
-          role: normalizeRole(credential.role),
-        },
-      };
-    } catch (err: unknown) {
-      return {
-        valid: false,
-        message: toError(err).message,
-      };
-    }
+    return {
+      valid: true,
+      user: {
+        _id: String(credential._id),
+        email: credential.email,
+        role: normalizeRole(credential.role),
+      },
+    } as const;
   }
 
   async refreshToken(refreshToken: string) {
-    try {
-      const decoded =
-        this.jwtService.verify<Record<string, unknown>>(refreshToken);
-      const { tokenType, sub, jti } = decoded;
-      if (
-        tokenType !== 'refresh' ||
-        typeof sub !== 'string' ||
-        typeof jti !== 'string'
-      ) {
-        throw new UnauthorizedException('Refresh token không hợp lệ');
-      }
-
-      const cred = await this.credentialRepository.findById(sub);
-      if (!cred) {
-        await this.redisService.del(refreshTokenKey(sub));
-        throw new UnauthorizedException('Tài khoản không còn tồn tại');
-      }
-
-      const session = await this.issueSessionTokens(cred, jti);
-      return {
-        message: 'Làm mới token thành công!',
-        ...session,
-      };
-    } catch (err: unknown) {
-      if (err instanceof UnauthorizedException) throw err;
-      throw new UnauthorizedException(
-        'Refresh token không hợp lệ hoặc đã hết hạn',
-      );
+    const decoded = this.verifyJwt(refreshToken);
+    const sub = decoded?.sub;
+    const jti = decoded?.jti;
+    if (
+      decoded?.tokenType !== 'refresh' ||
+      typeof sub !== 'string' ||
+      typeof jti !== 'string'
+    ) {
+      throw new AppException('REFRESH_TOKEN_INVALID');
     }
+
+    const cred = await this.credentialRepository.findById(sub);
+    if (!cred) {
+      await this.redisService.del(refreshTokenKey(sub));
+      throw new AppException('ACCOUNT_DELETED');
+    }
+
+    const session = await this.issueSessionTokens(cred, jti);
+    return {
+      message: 'Làm mới token thành công!',
+      ...session,
+    };
   }
 
   async loginWithGoogle(token: string) {
+    const clientId = this.configService
+      .get<string>('GOOGLE_WEB_CLIENT_ID')
+      ?.trim();
+    if (!clientId) {
+      throw new Error('Thiếu GOOGLE_WEB_CLIENT_ID trong cấu hình Auth');
+    }
+
+    const payload = await this.verifyGoogleIdToken(token, clientId);
+    const email = payload?.email?.trim().toLowerCase();
+    if (!email || payload?.email_verified !== true) {
+      throw new AppException('GOOGLE_EMAIL_UNVERIFIED');
+    }
+    const name =
+      payload?.name?.trim() ||
+      payload?.given_name?.trim() ||
+      email.split('@')[0];
+
+    let cred: CredentialRow | null =
+      await this.credentialRepository.findByEmail(email);
+    if (!cred) {
+      const passwordHash = await bcrypt.hash(randomUUID(), 10);
+      cred = await this.credentialService.create(email, passwordHash);
+    }
+
+    const session = await this.issueSessionTokens(cred);
+    // Gateway dùng tên Google để đặt tên khi tạo hồ sơ lần đầu; token không mang username.
+    return {
+      message: 'Đăng nhập bằng Google thành công!',
+      ...session,
+      googleName: name,
+    };
+  }
+
+  /** `verify` chỉ ném khi chữ ký sai, token hết hạn hoặc chưa tới hạn: đều là token không hợp lệ. */
+  private verifyJwt(token: string): Record<string, unknown> | null {
     try {
-      const clientId = this.configService
-        .get<string>('GOOGLE_WEB_CLIENT_ID')
-        ?.trim();
-      if (!clientId) {
-        throw new Error('Thiếu GOOGLE_WEB_CLIENT_ID trong cấu hình Auth');
-      }
-
-      const ticket = await this.googleClient.verifyIdToken({
-        idToken: token,
-        audience: clientId,
-      });
-      const payload = ticket.getPayload();
-      const email = payload?.email?.trim().toLowerCase();
-      const name =
-        payload?.name?.trim() ||
-        payload?.given_name?.trim() ||
-        email?.split('@')[0] ||
-        '';
-
-      if (!email || payload?.email_verified !== true) {
-        throw new BadRequestException(
-          'Google Token không có email đã được xác minh',
-        );
-      }
-
-      let cred: CredentialRow | null =
-        await this.credentialRepository.findByEmail(email);
-      if (!cred) {
-        const passwordHash = await bcrypt.hash(randomUUID(), 10);
-        cred = await this.credentialService.create(email, passwordHash);
-      }
-
-      const session = await this.issueSessionTokens(cred);
-      // Gateway dùng tên Google để đặt tên khi tạo hồ sơ lần đầu; token không mang username.
-      return {
-        message: 'Đăng nhập bằng Google thành công!',
-        ...session,
-        googleName: name,
-      };
-    } catch (error: unknown) {
-      const errorMessage = toError(error).message;
-      throw new BadRequestException(
-        `Đăng nhập Google thất bại: ${errorMessage}`,
-      );
+      return this.jwtService.verify<Record<string, unknown>>(token);
+    } catch {
+      return null;
     }
   }
 
-  /** Username thuộc User: Gateway đọc và ghép vào phiên, Auth không giữ bản sao trong token. */
+  /** Google từ chối token thì là lỗi phía client; lý do chỉ ghi log, không trả ra ngoài. */
+  private async verifyGoogleIdToken(token: string, audience: string) {
+    try {
+      const ticket = await this.googleClient.verifyIdToken({
+        idToken: token,
+        audience,
+      });
+      return ticket.getPayload();
+    } catch (error: unknown) {
+      this.logger.warn(`Google từ chối ID token: ${toError(error).message}`);
+      throw new AppException('GOOGLE_TOKEN_INVALID');
+    }
+  }
+
+  /** Token chỉ mang `_id`, `email`, `role`; tên người dùng thuộc User. */
   private async issueSessionTokens(
     cred: CredentialRow,
     currentRefreshTokenId?: string,
@@ -288,11 +253,7 @@ export class AuthService {
         refreshTokenId,
         this.refreshTokenTtlSeconds,
       );
-      if (!rotated) {
-        throw new UnauthorizedException(
-          'Refresh token đã bị thu hồi hoặc thay thế',
-        );
-      }
+      if (!rotated) throw new AppException('REFRESH_TOKEN_REVOKED');
     } else {
       await this.redisService.set(
         refreshKey,

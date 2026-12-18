@@ -1,5 +1,3 @@
-import { UnauthorizedException } from '@nestjs/common';
-
 import { newObjectId } from '../../database/mongo-shape';
 import { AuthService } from './auth.service';
 
@@ -75,7 +73,7 @@ describe('AuthService refresh token', () => {
 
     await expect(
       service.refreshToken('old-refresh-token'),
-    ).rejects.toBeInstanceOf(UnauthorizedException);
+    ).rejects.toMatchObject({ code: 'REFRESH_TOKEN_REVOKED' });
     expect(credentialModel.findById).toHaveBeenCalledWith(userId);
     expect(jwtService.sign).toHaveBeenCalledTimes(2);
   });
@@ -85,7 +83,7 @@ describe('AuthService refresh token', () => {
 
     await expect(service.validateToken('refresh-token')).resolves.toEqual({
       valid: false,
-      message: 'Refresh token không thể dùng để truy cập API',
+      code: 'TOKEN_INVALID',
     });
     expect(credentialModel.findById).not.toHaveBeenCalled();
   });

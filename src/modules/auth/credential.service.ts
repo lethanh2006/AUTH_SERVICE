@@ -1,7 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { normalizeRole, Role, ROLES } from '../../common/enums/role.enum';
+import { AppException } from '../../common/errors/app.exception';
 import { requireUserPayload } from '../../common/utils/authenticated-user.util';
 import { InFlightReads } from '../../common/utils/in-flight-reads';
 import { RedisService } from '../redis/redis.service';
@@ -49,7 +50,7 @@ export class CredentialService {
   async updateUserRole(userId: string, newRole: string) {
     const normalizedRole = newRole.trim().toLowerCase() as Role;
     if (!ROLES.includes(normalizedRole)) {
-      throw new BadRequestException(`Vai trò ${newRole} không hợp lệ!`);
+      throw new AppException('ROLE_INVALID', { role: newRole });
     }
 
     await this.changeCredential(userId, () =>
@@ -72,9 +73,7 @@ export class CredentialService {
     const user = requireUserPayload(userPayloadBase64);
 
     if (await this.credentials.isEmailTakenByOther(email, user._id)) {
-      throw new BadRequestException(
-        'Email này đã được đăng ký bởi người dùng khác!',
-      );
+      throw new AppException('EMAIL_TAKEN');
     }
 
     const cred = await this.changeCredential(user._id, () =>
@@ -126,9 +125,7 @@ export class CredentialService {
 
   private async profileOf(userId: string) {
     const cred = await this.credentials.findIdentity(userId);
-    if (!cred) {
-      throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
-    }
+    if (!cred) throw new AppException('ACCOUNT_NOT_FOUND');
     return {
       _id: cred._id,
       email: cred.email,
@@ -143,8 +140,7 @@ export class CredentialService {
     this.identityReads.invalidate(userId);
     try {
       const result = await write();
-      if (!result)
-        throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
+      if (!result) throw new AppException('ACCOUNT_NOT_FOUND');
       return result;
     } finally {
       // Chặn mọi lượt đọc/điền cache cũ đang chạy đua với lượt ghi, kể cả khi lỗi.

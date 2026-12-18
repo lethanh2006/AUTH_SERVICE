@@ -77,7 +77,7 @@ describe('Ghi tài khoản ở Auth', () => {
 
     await expect(
       service.register({ email: cred.email, password: 'password123' }),
-    ).rejects.toThrow('Email đã được đăng ký trước đó!');
+    ).rejects.toMatchObject({ code: 'EMAIL_TAKEN' });
     expect(credentials.create).not.toHaveBeenCalled();
   });
 
@@ -87,7 +87,7 @@ describe('Ghi tài khoản ở Auth', () => {
 
     await expect(
       credentialService.updateMyEmail(payload, 'taken@example.com'),
-    ).rejects.toThrow('đã được đăng ký bởi người dùng khác');
+    ).rejects.toMatchObject({ code: 'EMAIL_TAKEN' });
     expect(credentials.update).not.toHaveBeenCalled();
   });
 
@@ -98,10 +98,10 @@ describe('Ghi tài khoản ở Auth', () => {
 
     await expect(
       credentialService.updateUserRole(userId, 'admin'),
-    ).rejects.toThrow('Không tìm thấy tài khoản người dùng!');
-    await expect(credentialService.deleteUserByAdmin(userId)).rejects.toThrow(
-      'Không tìm thấy tài khoản người dùng!',
-    );
+    ).rejects.toMatchObject({ code: 'ACCOUNT_NOT_FOUND' });
+    await expect(
+      credentialService.deleteUserByAdmin(userId),
+    ).rejects.toMatchObject({ code: 'ACCOUNT_NOT_FOUND' });
   });
 
   it('xóa tài khoản trước, rồi mới thu hồi refresh token', async () => {
@@ -144,5 +144,40 @@ describe('Ghi tài khoản ở Auth', () => {
       user: { _id: userId, email: cred.email, role: 'user' },
       tokenType: 'access',
     });
+  });
+
+  it('Google từ chối ID token: trả GOOGLE_TOKEN_INVALID, không lộ lý do nội bộ', async () => {
+    jest
+      .spyOn(OAuth2Client.prototype, 'verifyIdToken')
+      .mockRejectedValue(
+        new Error('Wrong number of segments in token') as never,
+      );
+    const { service, credentials } = setup();
+
+    await expect(service.loginWithGoogle('bad-token')).rejects.toMatchObject({
+      code: 'GOOGLE_TOKEN_INVALID',
+      message: 'Google Token không hợp lệ hoặc đã hết hạn',
+    });
+    expect(credentials.create).not.toHaveBeenCalled();
+  });
+
+  it('refresh token sai trả REFRESH_TOKEN_INVALID; lỗi Postgres không bị đổi thành 401', async () => {
+    const { service, credentials, jwt } = setup();
+    Object.assign(jwt, {
+      verify: jest.fn((token: string) => {
+        if (token === 'forged') throw new Error('invalid signature');
+        return { tokenType: 'refresh', sub: userId, jti: 'jti-1' };
+      }),
+    });
+    Object.assign(credentials, {
+      findById: jest.fn().mockRejectedValue(new Error('Postgres down')),
+    });
+
+    await expect(service.refreshToken('forged')).rejects.toMatchObject({
+      code: 'REFRESH_TOKEN_INVALID',
+    });
+    await expect(service.refreshToken('valid')).rejects.toThrow(
+      'Postgres down',
+    );
   });
 });

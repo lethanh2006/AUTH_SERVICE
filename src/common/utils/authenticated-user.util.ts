@@ -1,5 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
-
+import { AppException } from '../errors/app.exception';
 import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
 
 /** Giữ lại các trường đã biết; null nếu không phải object hoặc thiếu `_id`. */
@@ -36,14 +35,8 @@ export function decodeUserPayload(encoded: string): AuthenticatedUser | null {
 export function requireUserPayload(
   encoded: string | undefined,
 ): AuthenticatedUser {
-  if (!encoded) {
-    throw new UnauthorizedException('Thiếu payload thông tin người dùng');
-  }
+  if (!encoded) throw new AppException('AUTH_REQUIRED');
   const user = decodeUserPayload(encoded);
-  if (!user) {
-    throw new UnauthorizedException(
-      'Payload thông tin người dùng không hợp lệ',
-    );
-  }
+  if (!user) throw new AppException('AUTH_PAYLOAD_INVALID');
   return user;
 }

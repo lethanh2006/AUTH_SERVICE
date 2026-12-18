@@ -1,5 +1,4 @@
-import { UnauthorizedException } from '@nestjs/common';
-
+import { AppException } from '../errors/app.exception';
 import { requireUserPayload } from './authenticated-user.util';
 
 const encode = (value: unknown) =>
@@ -17,7 +16,7 @@ describe('requireUserPayload', () => {
   it('từ chối payload thiếu', () => {
     for (const missing of [undefined, '']) {
       expect(() => requireUserPayload(missing)).toThrow(
-        new UnauthorizedException('Thiếu payload thông tin người dùng'),
+        new AppException('AUTH_REQUIRED'),
       );
     }
   });
@@ -25,7 +24,7 @@ describe('requireUserPayload', () => {
   it('từ chối payload không có _id hợp lệ hoặc không đọc được', () => {
     for (const payload of [encode({ role: 'admin' }), 'khong-phai-json']) {
       expect(() => requireUserPayload(payload)).toThrow(
-        new UnauthorizedException('Payload thông tin người dùng không hợp lệ'),
+        new AppException('AUTH_PAYLOAD_INVALID'),
       );
     }
   });

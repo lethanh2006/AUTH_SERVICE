@@ -9,12 +9,12 @@ import {
   Param,
   Patch,
   Post,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 
 import { Authenticated, Roles } from '../../common/decorators/access.decorator';
 import { Role } from '../../common/enums/role.enum';
+import { AppException } from '../../common/errors/app.exception';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { AuthService } from './auth.service';
 import { CredentialService } from './credential.service';
@@ -61,19 +61,11 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async introspect(@Headers('authorization') authHeader: string) {
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new UnauthorizedException(
-        'Không có Token hoặc định dạng Authorization sai',
-      );
+      throw new AppException('TOKEN_MISSING');
     }
     const token = authHeader.split(' ')[1];
     const result = await this.authService.validateToken(token);
-
-    if (!result.valid) {
-      throw new UnauthorizedException(
-        result.message || 'Token không hợp lệ hoặc đã hết hạn',
-      );
-    }
-
+    if (!result.valid) throw new AppException(result.code);
     return result;
   }
 

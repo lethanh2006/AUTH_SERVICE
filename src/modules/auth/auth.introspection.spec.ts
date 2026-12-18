@@ -53,6 +53,13 @@ describe('Auth introspection concurrent reads', () => {
     return { service, credentialService, credentials, jwt };
   }
 
+  it('lỗi Postgres khi đọc danh tính ném tiếp, không thành token không hợp lệ', async () => {
+    const { service, credentials } = setup();
+    credentials.findIdentity.mockRejectedValueOnce(new Error('Postgres down'));
+
+    await expect(service.validateToken('any')).rejects.toThrow('Postgres down');
+  });
+
   it('xác minh từng token, gộp lượt đọc DB và trả danh tính mới từ DB (không có username)', async () => {
     const { service, credentials, jwt } = setup();
     const result = await Promise.all([
@@ -80,7 +87,7 @@ describe('Auth introspection concurrent reads', () => {
     const valid = service.validateToken('valid');
     await expect(service.validateToken('expired')).resolves.toEqual({
       valid: false,
-      message: 'jwt expired',
+      code: 'TOKEN_INVALID',
     });
     expect(credentials.findIdentity).toHaveBeenCalledTimes(1);
     resolve(original);
@@ -137,7 +144,7 @@ describe('Auth introspection concurrent reads', () => {
     await credentialService.deleteUserByAdmin(userId);
     expect(await service.validateToken('new')).toEqual({
       valid: false,
-      message: 'Tài khoản không còn tồn tại',
+      code: 'ACCOUNT_DELETED',
     });
     resolve(original);
     await oldRead;
