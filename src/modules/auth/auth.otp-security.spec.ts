@@ -36,10 +36,7 @@ describe('AuthService giới hạn thử OTP', () => {
     const { service, redisService } = createService();
 
     await expect(
-      service.verifyOtp(
-        { email: 'user@example.com', otp: '123456' },
-        'request-id',
-      ),
+      service.verifyOtp({ email: 'user@example.com', otp: '123456' }),
     ).rejects.toBeInstanceOf(BadRequestException);
     expect(redisService.incrementWithExpiry).toHaveBeenCalledWith(
       'otp_attempts:user@example.com',
@@ -51,10 +48,7 @@ describe('AuthService giới hạn thử OTP', () => {
     const { service, redisService } = createService({ nextAttempts: 5 });
 
     await expect(
-      service.verifyOtp(
-        { email: 'user@example.com', otp: '123456' },
-        'request-id',
-      ),
+      service.verifyOtp({ email: 'user@example.com', otp: '123456' }),
     ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
     expect(redisService.del).toHaveBeenCalledWith('login_otp:user@example.com');
   });
@@ -63,10 +57,7 @@ describe('AuthService giới hạn thử OTP', () => {
     const { service, redisService } = createService({ attempts: '5' });
 
     await expect(
-      service.verifyOtp(
-        { email: 'user@example.com', otp: '654321' },
-        'request-id',
-      ),
+      service.verifyOtp({ email: 'user@example.com', otp: '654321' }),
     ).rejects.toMatchObject({ status: HttpStatus.TOO_MANY_REQUESTS });
     expect(redisService.incrementWithExpiry).not.toHaveBeenCalled();
   });

@@ -53,11 +53,8 @@ export class AuthController {
 
   @Post('verify')
   @HttpCode(HttpStatus.OK)
-  verifyOtp(
-    @Body() verifyOtpDto: VerifyOtpDto,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.authService.verifyOtp(verifyOtpDto, requestId);
+  verifyOtp(@Body() verifyOtpDto: VerifyOtpDto) {
+    return this.authService.verifyOtp(verifyOtpDto);
   }
 
   @Post('introspect')
@@ -89,20 +86,14 @@ export class AuthController {
 
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
-  refresh(
-    @Body() body: RefreshTokenDto,
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.authService.refreshToken(body.refreshToken, requestId);
+  refresh(@Body() body: RefreshTokenDto) {
+    return this.authService.refreshToken(body.refreshToken);
   }
 
   @Post('login-google')
   @HttpCode(HttpStatus.OK)
-  loginGoogle(
-    @Body() body: { token: string },
-    @Headers('x-request-id') requestId: string,
-  ) {
-    return this.authService.loginWithGoogle(body.token, requestId);
+  loginGoogle(@Body() body: { token: string }) {
+    return this.authService.loginWithGoogle(body.token);
   }
 
   @Get('me')

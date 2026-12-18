@@ -24,8 +24,10 @@ endpoint introspection dùng cho giao tiếp giữa Gateway và Auth.
 
 Auth giữ email, mật khẩu và role; User service giữ username. Không bên nào chép dữ liệu của
 bên kia: Gateway tạo hồ sơ bên User ngay sau khi Auth đăng ký xong, và ghép hai bên khi một
-màn hình cần cả hai (`/api/user/me`, danh bạ admin). Auth chỉ đọc username qua kết nối nội
-bộ khi tạo phiên; User chưa có hồ sơ thì dùng tên dự phòng.
+màn hình cần cả hai (`/api/user/me`, danh bạ admin). Auth không gọi service nào khác: token
+và phiên chỉ có id, email, role; Gateway lấy username từ User (lệnh tạo hồ sơ gọi mỗi lần
+đăng nhập trả luôn hồ sơ) rồi điền vào phiên trả cho FE. Đăng nhập Google trả thêm tên
+Google để Gateway đặt tên khi tạo hồ sơ lần đầu.
 
 ## Kho dữ liệu
 
@@ -71,8 +73,7 @@ gửi; client không gọi trực tiếp các route này.
 
 ## Dependency và cấu hình
 
-Service cần PostgreSQL, Redis, RabbitMQ (gửi OTP sang Mail) và User service nội bộ (đọc
-username khi tạo phiên).
+Service cần PostgreSQL, Redis và RabbitMQ (gửi OTP sang Mail).
 
 Sao chép `.env.example` thành `.env` rồi điền giá trị theo môi trường:
 
@@ -84,7 +85,6 @@ AUTH_DB_USER=
 AUTH_DB_PASSWORD=
 AUTH_DB_NAME=
 REDIS_URL=redis://localhost:6379
-USER_SERVICE=http://localhost:5000
 JWT_SECRET=replace_with_at_least_32_random_bytes
 GOOGLE_WEB_CLIENT_ID=your_google_web_client_id
 AUTH_INTERNAL_SECRET=replace_with_a_long_random_shared_secret
@@ -105,7 +105,7 @@ Không commit credential hoặc JWT secret thật.
 
 Service dùng package observability cục bộ của Logger. Đặt Logger cạnh repository
 này trong thư mục backend, cài dependency và bảo đảm PostgreSQL, Redis, RabbitMQ
-cùng User service đã sẵn sàng (`npm run dev` ở thư mục gốc dựng sẵn PostgreSQL, Redis
+đã sẵn sàng (`npm run dev` ở thư mục gốc dựng sẵn PostgreSQL, Redis
 và RabbitMQ):
 
 ```bash

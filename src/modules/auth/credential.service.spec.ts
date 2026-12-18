@@ -1,4 +1,3 @@
-import axios from 'axios';
 import { OAuth2Client } from 'google-auth-library';
 
 import { AuthService } from './auth.service';
@@ -32,7 +31,7 @@ describe('Ghi tài khoản ở Auth', () => {
       get: jest.fn((key: string) => {
         if (key === 'AUTH_IDENTITY_CACHE_TTL_MS') return undefined;
         if (key === 'GOOGLE_WEB_CLIENT_ID') return 'google-web-client-id';
-        return 'http://user.test';
+        return undefined;
       }),
     };
     const credentialService = new CredentialService(
@@ -40,15 +39,16 @@ describe('Ghi tài khoản ở Auth', () => {
       redis as never,
       config as never,
     );
+    const jwt = { sign: jest.fn().mockReturnValue('token') };
     const service = new AuthService(
       credentials as unknown as CredentialRepository,
-      { sign: jest.fn().mockReturnValue('token') } as never,
+      jwt as never,
       redis as never,
       rabbit as never,
       config as never,
       credentialService,
     );
-    return { service, credentialService, credentials, rabbit, redis };
+    return { service, credentialService, credentials, jwt, rabbit, redis };
   }
   afterEach(() => jest.restoreAllMocks());
 
@@ -122,7 +122,7 @@ describe('Ghi tài khoản ở Auth', () => {
     });
   });
 
-  it('tài khoản Google mới: tạo tài khoản, tên lấy từ Google khi User chưa có hồ sơ', async () => {
+  it('tài khoản Google mới: tạo tài khoản, trả tên Google để Gateway đặt tên hồ sơ', async () => {
     jest.spyOn(OAuth2Client.prototype, 'verifyIdToken').mockResolvedValue({
       getPayload: () => ({
         email: cred.email,
@@ -130,25 +130,19 @@ describe('Ghi tài khoản ở Auth', () => {
         name: 'Google Name',
       }),
     } as never);
-    const userRequest = jest
-      .spyOn(axios, 'get')
-      .mockRejectedValueOnce(new Error('Profile not created yet'));
-    const { service, credentials } = setup();
+    const { service, credentials, jwt } = setup();
 
-    const session = await service.loginWithGoogle('google-token', 'req');
+    const session = await service.loginWithGoogle('google-token');
 
     expect(credentials.create).toHaveBeenCalledWith({
       email: cred.email,
       passwordHash: expect.any(String) as string,
       role: 'user',
     });
-    expect(userRequest).toHaveBeenCalledWith(
-      `http://user.test/api/user/internal/${userId}`,
-      expect.objectContaining({
-        headers: { 'x-request-id': 'req' },
-        timeout: 1_500,
-      }),
-    );
     expect(session.user.username).toBe('Google Name');
+    expect(jwt.sign).toHaveBeenCalledWith({
+      user: { _id: userId, email: cred.email, role: 'user' },
+      tokenType: 'access',
+    });
   });
 });

@@ -9,7 +9,6 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import axios from 'axios';
 import * as bcrypt from 'bcryptjs';
 import { OAuth2Client } from 'google-auth-library';
 
@@ -28,14 +27,7 @@ import { RegisterDto } from './dto/register.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { refreshTokenKey } from './refresh-token-key';
 
-interface UserServiceResponse {
-  user?: {
-    username?: string;
-  };
-}
-
 const GOOGLE_VERIFY_TIMEOUT_MS = 4_000;
-const USER_PROFILE_TIMEOUT_MS = 1_500;
 
 @Injectable()
 export class AuthService {
@@ -55,14 +47,6 @@ export class AuthService {
     private configService: ConfigService,
     private readonly credentialService: CredentialService,
   ) {}
-
-  private get userServiceUrl(): string {
-    return (
-      this.configService.get<string>('USER_SERVICE') ||
-      this.configService.get<string>('USER_SERVICE_URL') ||
-      'http://localhost:5000'
-    );
-  }
 
   /** Chỉ tạo tài khoản; Gateway tạo hồ sơ (username) bên User sau khi bước này thành công. */
   async register(registerDto: RegisterDto) {
@@ -116,7 +100,7 @@ export class AuthService {
   }
 
   /** Bước 2: kiểm tra OTP (sai 5 lần thì phải xin mã mới) rồi cấp access và refresh token. */
-  async verifyOtp(verifyOtpDto: VerifyOtpDto, requestId: string) {
+  async verifyOtp(verifyOtpDto: VerifyOtpDto) {
     const { email, otp: enteredOtp } = verifyOtpDto;
     const otpKey = `login_otp:${email}`;
     const attemptKey = `otp_attempts:${email}`;
@@ -150,8 +134,7 @@ export class AuthService {
     if (!cred) {
       throw new BadRequestException('Không tìm thấy tài khoản người dùng!');
     }
-    const username = await this.loadUsername(cred._id, requestId, '');
-    const session = await this.issueSessionTokens(cred, username);
+    const session = await this.issueSessionTokens(cred);
     return {
       message: 'Xác thực thành công!',
       ...session,
@@ -197,7 +180,7 @@ export class AuthService {
     }
   }
 
-  async refreshToken(refreshToken: string, requestId: string) {
+  async refreshToken(refreshToken: string) {
     try {
       const decoded =
         this.jwtService.verify<Record<string, unknown>>(refreshToken);
@@ -216,9 +199,7 @@ export class AuthService {
         throw new UnauthorizedException('Tài khoản không còn tồn tại');
       }
 
-      const username = await this.loadUsername(cred._id, requestId, '');
-
-      const session = await this.issueSessionTokens(cred, username, jti);
+      const session = await this.issueSessionTokens(cred, jti);
       return {
         message: 'Làm mới token thành công!',
         ...session,
@@ -231,7 +212,7 @@ export class AuthService {
     }
   }
 
-  async loginWithGoogle(token: string, requestId: string) {
+  async loginWithGoogle(token: string) {
     try {
       const clientId = this.configService
         .get<string>('GOOGLE_WEB_CLIENT_ID')
@@ -265,12 +246,12 @@ export class AuthService {
         cred = await this.credentialService.create(email, passwordHash);
       }
 
-      const username = await this.loadUsername(cred._id, requestId, name);
-
-      const session = await this.issueSessionTokens(cred, username);
+      const session = await this.issueSessionTokens(cred);
+      // Tên Google chỉ để Gateway đặt tên khi tạo hồ sơ lần đầu; token không mang username.
       return {
         message: 'Đăng nhập bằng Google thành công!',
         ...session,
+        user: { ...session.user, username: name },
       };
     } catch (error: unknown) {
       const errorMessage = toError(error).message;
@@ -280,37 +261,14 @@ export class AuthService {
     }
   }
 
-  private async loadUsername(
-    userId: unknown,
-    requestId: string,
-    fallback: string,
-  ): Promise<string> {
-    try {
-      const response = await axios.get<UserServiceResponse>(
-        `${this.userServiceUrl}/api/user/internal/${String(userId)}`,
-        {
-          headers: { 'x-request-id': requestId },
-          timeout: USER_PROFILE_TIMEOUT_MS,
-        },
-      );
-      return response.data.user?.username?.trim() || fallback;
-    } catch (error: unknown) {
-      this.logger.warn(
-        `Không lấy được username từ User Service, dùng dữ liệu dự phòng: ${toError(error).message}`,
-      );
-      return fallback;
-    }
-  }
-
+  /** Username thuộc User: Gateway đọc và ghép vào phiên, Auth không giữ bản sao trong token. */
   private async issueSessionTokens(
     cred: CredentialRow,
-    username: string,
     currentRefreshTokenId?: string,
   ) {
     const user = {
       _id: cred._id,
       email: cred.email,
-      username,
       role: normalizeRole(cred.role),
     };
     const token = this.jwtService.sign({ user, tokenType: 'access' });

@@ -1,5 +1,4 @@
 import { UnauthorizedException } from '@nestjs/common';
-import axios from 'axios';
 
 import { newObjectId } from '../../database/mongo-shape';
 import { AuthService } from './auth.service';
@@ -37,11 +36,7 @@ describe('AuthService refresh token', () => {
       jwtService as never,
       redisService as never,
       {} as never,
-      {
-        get: jest.fn((key: string) =>
-          key === 'AUTH_IDENTITY_CACHE_TTL_MS' ? undefined : 'http://user.test',
-        ),
-      } as never,
+      { get: jest.fn(() => undefined) } as never,
       {} as never,
     );
 
@@ -53,21 +48,15 @@ describe('AuthService refresh token', () => {
   });
 
   it('xác minh hạn dùng và xoay refresh token sau mỗi lần dùng', async () => {
-    const userRequest = jest
-      .spyOn(axios, 'get')
-      .mockRejectedValue(new Error('user unavailable'));
     const { service, jwtService, redisService } = createService();
 
-    await expect(
-      service.refreshToken('old-refresh-token', 'request-id'),
-    ).resolves.toEqual({
+    await expect(service.refreshToken('old-refresh-token')).resolves.toEqual({
       message: 'Làm mới token thành công!',
       token: 'new-access-token',
       refreshToken: 'new-refresh-token',
       user: {
         _id: userId,
         email: credential.email,
-        username: '',
         role: credential.role,
       },
     });
@@ -79,18 +68,13 @@ describe('AuthService refresh token', () => {
       expect.any(String),
       30 * 24 * 60 * 60,
     );
-    expect(userRequest).toHaveBeenCalledWith(
-      `http://user.test/api/user/internal/${userId}`,
-      expect.objectContaining({ timeout: 1_500 }),
-    );
   });
 
   it('từ chối refresh token đã bị thay thế', async () => {
-    jest.spyOn(axios, 'get').mockRejectedValue(new Error('user unavailable'));
     const { service, credentialModel, jwtService } = createService(false);
 
     await expect(
-      service.refreshToken('old-refresh-token', 'request-id'),
+      service.refreshToken('old-refresh-token'),
     ).rejects.toBeInstanceOf(UnauthorizedException);
     expect(credentialModel.findById).toHaveBeenCalledWith(userId);
     expect(jwtService.sign).toHaveBeenCalledTimes(2);
